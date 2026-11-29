@@ -16,8 +16,9 @@ try {
   assert.equal(spoken.length,before,'other player navigation must not interrupt tutorial');
   handlers.get('game:event')({event:'navigation:selected',payload:{entityId:playerId,targetName:'Склад',distanceMeters:15}});
   assert.equal(spoken.length,before+1);
-  assert.match(spoken.at(-1),/сенсорном экране нажми Маршрут/);
-  assert.match(spoken.at(-1),/клавиатуре нажми Enter/);
+  assert.match(spoken.at(-1),/кнопка Карта/);
+  assert.match(spoken.at(-1),/клавиатуре M/);
+  assert.match(spoken.at(-1),/писк маяка/);
  }
  console.log('TUTORIAL_TOUCH_NAVIGATION_ANNOUNCEMENT_OK');
 }finally{globalThis.document=previousDocument}

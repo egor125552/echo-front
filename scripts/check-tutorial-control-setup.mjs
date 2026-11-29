@@ -187,3 +187,186 @@ test("tutorial-guide dynamically re-announces current step when player switches 
     });
   }
 });
+
+test("tutorial navigation prompts truthfully explain the spatial beep, camera centering, and map target selection on every profile", () => {
+  const profiles = [
+    "touch-gestures",
+    "touch-buttons",
+    "keyboard",
+    "gamepad-playstation",
+    "gamepad-standard",
+    "auto",
+  ];
+
+  for (const profile of profiles) {
+    const follow = tutorialMessageFor("battle-royale", "follow-navigation", { profile });
+    assert.doesNotMatch(follow, /сообщать направление и расстояние/i, `${profile} must not falsely claim voice direction/distance`);
+    assert.match(follow, /писк/i, `${profile} must explain that navigation beeps`);
+    assert.match(follow, /маяк/i, `${profile} must mention the audio beacon`);
+  }
+
+  // Gamepad PlayStation & Standard must explain BOTH how to navigate the Map list AND how to turn camera to center the beep
+  const psSelect = tutorialMessageFor("battle-royale", "select-navigation", { profile: "gamepad-playstation" });
+  assert.match(psSelect, /Share/);
+  assert.match(psSelect, /крестовиной вверх и вниз/i);
+  assert.match(psSelect, /Крестиком/i);
+  assert.match(psSelect, /крестовины влево и вправо/i);
+  assert.match(psSelect, /крестовины вниз/i);
+
+  const stdSelect = tutorialMessageFor("battle-royale", "select-navigation", { profile: "gamepad-standard" });
+  assert.match(stdSelect, /View/);
+  assert.match(stdSelect, /крестовиной вверх и вниз/i);
+  assert.match(stdSelect, /кнопкой A/i);
+
+  const psFollow = tutorialMessageFor("battle-royale", "follow-navigation", { profile: "gamepad-playstation" });
+  assert.match(psFollow, /правым стиком/i);
+  assert.match(psFollow, /по центру/i);
+  assert.match(psFollow, /R3/);
+
+  const kbSelect = tutorialMessageFor("battle-royale", "select-navigation", { profile: "keyboard" });
+  assert.match(kbSelect, /M/);
+  assert.match(kbSelect, /стрелками вверх и вниз/i);
+  assert.match(kbSelect, /Enter/);
+
+  const kbFollow = tutorialMessageFor("battle-royale", "follow-navigation", { profile: "keyboard" });
+  assert.match(kbFollow, /(Command|Alt)/);
+  assert.match(kbFollow, /по центру/i);
+  assert.match(kbFollow, /Y/);
+
+  const gesturesFollow = tutorialMessageFor("battle-royale", "follow-navigation", { profile: "touch-gestures" });
+  assert.match(gesturesFollow, /двумя пальцами/i);
+  assert.match(gesturesFollow, /по центру/i);
+
+  const buttonsFollow = tutorialMessageFor("battle-royale", "follow-navigation", { profile: "touch-buttons" });
+  assert.match(buttonsFollow, /Автоведение/i);
+});
+
+test("UI and setup dialog are screen-reader-agnostic instead of VoiceOver-only", async () => {
+  const { readFileSync } = await import("node:fs");
+  const bootstrap = readFileSync(new URL("../public/client/bootstrap.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.doesNotMatch(bootstrap, /label:\s*"Скринридер \(VoiceOver\)"/);
+  assert.match(bootstrap, /NVDA/);
+  assert.match(bootstrap, /TalkBack/);
+  assert.doesNotMatch(html, /Навигация сообщает направление и расстояние/);
+  assert.match(html, /NVDA/);
+  assert.match(html, /рекомендуется со скринридером/);
+});
+
+test("gamepad Share/View and Options do not suffer same-frame open-then-close race when menus service is registered", async () => {
+  const { setup: setupGamepadInput } = await import("../public/client/plugins/gamepad-input.js");
+  const old = {
+    document: globalThis.document,
+    window: globalThis.window,
+    navigator: globalThis.navigator,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+
+  let pressedBtn = -1;
+  const makeGamepad = () => ({
+    index: 0,
+    connected: true,
+    mapping: "standard",
+    id: "DualSense Wireless Controller",
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 16 }, (_, idx) => ({
+      pressed: idx === pressedBtn,
+      value: idx === pressedBtn ? 1 : 0,
+    })),
+  });
+
+  const rafQueue = [];
+  globalThis.document = {
+    hidden: false,
+    hasFocus: () => true,
+    getElementById: () => null,
+    querySelectorAll: () => [],
+  };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  globalThis.requestAnimationFrame = (cb) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    writable: true,
+    value: { getGamepads: () => [makeGamepad()] },
+  });
+
+  try {
+    const events = new EventBus();
+    const virtualActions = [];
+    let menusOpen = false;
+    let menuScreen = "closed";
+    const inputService = {
+      sample: () => ({}),
+      triggerVirtualAction(action) {
+        virtualActions.push(action);
+        if (action === "map") {
+          menusOpen = !menusOpen;
+          menuScreen = menusOpen ? "map" : "closed";
+        } else if (action === "menu") {
+          menusOpen = !menusOpen;
+          menuScreen = menusOpen ? "root" : "closed";
+        }
+      },
+    };
+    const menusService = {
+      get open() { return menusOpen; },
+      get screen() { return menuScreen; },
+      openMap() { menusOpen = true; menuScreen = "map"; },
+      openRoot() { menusOpen = true; menuScreen = "root"; },
+      close() { menusOpen = false; menuScreen = "closed"; },
+    };
+    const services = new Map([
+      ["input", inputService],
+      ["menus", menusService],
+    ]);
+    const ctx = {
+      events,
+      services: {
+        get: (k) => services.get(k),
+        has: (k) => services.has(k),
+        provide: (k, v) => services.set(k, v),
+      },
+    };
+
+    await setupGamepadInput(ctx);
+
+    // Simulate Share/View (button 8) pressed on a frame where gamepad-input polls BEFORE accessible-menus:
+    pressedBtn = 8;
+    const frameCallbacks = rafQueue.splice(0, rafQueue.length);
+    for (const cb of frameCallbacks) cb();
+    // gamepad-input must NOT have fired virtual "map" because accessible-menus owns button 8
+    assert.deepEqual(virtualActions, []);
+    // accessible-menus polls right after and opens Map cleanly (stays open!)
+    menusService.openMap();
+    assert.equal(menusService.open, true);
+    assert.equal(menusService.screen, "map");
+
+    // While Map is open, pressing Cross (button 0) or D-Pad Down (13) must NOT leak gameplay inputs
+    pressedBtn = 13;
+    const nextCallbacks = rafQueue.splice(0, rafQueue.length);
+    for (const cb of nextCallbacks) cb();
+    pressedBtn = -1;
+    const releaseCallbacks = rafQueue.splice(0, rafQueue.length);
+    for (const cb of releaseCallbacks) cb();
+    const sampled = inputService.sample();
+    assert.equal(Boolean(sampled.navigationTogglePressed), false);
+    assert.equal(Boolean(sampled.parachutePressed), false);
+  } finally {
+    globalThis.document = old.document;
+    globalThis.window = old.window;
+    globalThis.requestAnimationFrame = old.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = old.cancelAnimationFrame;
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      writable: true,
+      value: old.navigator,
+    });
+  }
+});
+
+

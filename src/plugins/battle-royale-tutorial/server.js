@@ -22,6 +22,12 @@ export const TUTORIAL_PHASES = [
   "complete",
 ];
 
+export const TUTORIAL_INITIAL_PARACHUTE_OPTIONS = Object.freeze({
+  altitude: 115,
+  freefallTerminalSpeed: 15,
+  targetCanopySeconds: 15,
+});
+
 export const manifest = {
   id: "battle-royale-tutorial",
   version: "1.3.0",
@@ -403,6 +409,9 @@ export async function setup(ctx) {
         autoDeployedEarly: Boolean(state.autoDeployedEarly),
       };
     },
+    initialParachuteLaunchOptions() {
+      return { ...TUTORIAL_INITIAL_PARACHUTE_OPTIONS };
+    },
     acknowledgeSpeech(playerId, phase, now = Date.now()) {
       const state = ensure(playerId);
       if (phase !== "automatic-parachute" || state?.phase !== phase
@@ -412,6 +421,7 @@ export async function setup(ctx) {
       state.automaticParachutePending = false;
       return Boolean(parachute.launch(playerId, {
         altitude: 90,
+        targetCanopySeconds: 10,
         x: transform.x,
         z: transform.z,
         angle: transform.angle,

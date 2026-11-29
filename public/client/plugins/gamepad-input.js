@@ -275,6 +275,22 @@ export async function setup(ctx) {
   }
 
   function updateAnalog(gamepad) {
+    const menusOpen = Boolean(ctx.services.has("menus") && ctx.services.get("menus")?.open);
+    if (menusOpen) {
+      if (analog.moveForward || analog.strafe || analog.turn || analog.crossHeld || analog.leftStickHeld || analog.leftTrigger || analog.rightTrigger) {
+        analog = {
+          moveForward: 0,
+          strafe: 0,
+          turn: 0,
+          crossHeld: false,
+          leftStickHeld: false,
+          leftTrigger: 0,
+          rightTrigger: 0,
+        };
+        ctx.events.emit("input:gamepad-turn", { turn: 0, reason: "menu-open" });
+      }
+      return;
+    }
     const before = effectiveState();
     const previous = analog;
     const next = {
@@ -332,6 +348,30 @@ export async function setup(ctx) {
     const dpadDown = buttonEdge(gamepad, 13);
     const dpadLeft = buttonEdge(gamepad, 14);
     const dpadRight = buttonEdge(gamepad, 15);
+
+    const hasMenusService = Boolean(ctx.services.has("menus"));
+    const menusOpen = Boolean(hasMenusService && ctx.services.get("menus")?.open);
+    if (menusOpen) {
+      triangleHoldStartedAt = null;
+      triangleArmorTriggered = false;
+      triangleDeferredTap = false;
+      squareHoldStartedAt = null;
+      squareElectroTriggered = false;
+      squareDeferredTap = false;
+      dpadUpHoldStartedAt = null;
+      dpadUpElectroTriggered = false;
+      dpadDownHoldStartedAt = null;
+      dpadDownSquadTriggered = false;
+      dpadLeftHoldStartedAt = null;
+      dpadLeftMineTriggered = false;
+      dpadRightHoldStartedAt = null;
+      dpadRightNukeTriggered = false;
+      if (interactHeld) {
+        interactHeld = false;
+        interactReleased = true;
+      }
+      return;
+    }
 
     const isElectroSuit = Boolean(latestSpecialOps?.electroLukashenko);
     const electroPhase = latestSpecialOps?.electroJumpPhase || "ready";
@@ -483,7 +523,6 @@ export async function setup(ctx) {
       }
     }
 
-    const menusOpen = Boolean(ctx.services.has("menus") && ctx.services.get("menus")?.open);
     const aimingNuke = Boolean(latestSpecialOps?.nukeAiming) && !driving && !menusOpen;
 
     if (l1.pressed && !driving) {
@@ -647,23 +686,27 @@ export async function setup(ctx) {
       }
     }
 
-    // Select / Share / View (button 8): Parachute status in air, or toggle Map on ground
-    if (selectBtn.pressed) {
-      if (latestParachute?.airborne) {
-        input.triggerVirtualAction?.("parachute-status");
-      } else if (typeof input.triggerVirtualAction === "function") {
-        input.triggerVirtualAction("map");
-      } else if (ctx.services.has("overlay-manager")) {
-        ctx.services.get("overlay-manager")?.toggle?.("map");
+    // Select / Share / View (button 8) and Start / Options / Menu (button 9):
+    // When accessible-menus is registered, it polls buttons 8 & 9 directly so
+    // pressing Share/View or Options opens/closes Map or Menu cleanly without
+    // a same-frame open-then-close race.
+    if (!hasMenusService) {
+      if (selectBtn.pressed) {
+        if (latestParachute?.airborne) {
+          input.triggerVirtualAction?.("parachute-status");
+        } else if (typeof input.triggerVirtualAction === "function") {
+          input.triggerVirtualAction("map");
+        } else if (ctx.services.has("overlay-manager")) {
+          ctx.services.get("overlay-manager")?.toggle?.("map");
+        }
       }
-    }
 
-    // Start / Options / Menu (button 9): Toggle Game Menu
-    if (startBtn.pressed) {
-      if (typeof input.triggerVirtualAction === "function") {
-        input.triggerVirtualAction("menu");
-      } else if (ctx.services.has("overlay-manager")) {
-        ctx.services.get("overlay-manager")?.toggle?.("menu");
+      if (startBtn.pressed) {
+        if (typeof input.triggerVirtualAction === "function") {
+          input.triggerVirtualAction("menu");
+        } else if (ctx.services.has("overlay-manager")) {
+          ctx.services.get("overlay-manager")?.toggle?.("menu");
+        }
       }
     }
   }

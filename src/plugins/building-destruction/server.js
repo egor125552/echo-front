@@ -37,9 +37,9 @@ export const manifest = {
   capabilities: ["services.consume", "services.provide", "events.on", "events.emit", "components.read"],
 };
 
-const MAX_ACTIVE_RUBBLE = 48;
-const MAX_ACTIVE_FIRES = 32;
-const MAX_BREAKS_PER_TICK = 8;
+const MAX_ACTIVE_RUBBLE = 64;
+const MAX_ACTIVE_FIRES = 48;
+const MAX_BREAKS_PER_TICK = 4;
 const ENCLOSURE_TYPES = new Set(["building-wall", "building-window", "building-door"]);
 
 const BUILDING_LABELS = Object.freeze({
@@ -226,14 +226,19 @@ export async function setup(ctx) {
     return Number(Math.max(0, finite(pos.y) - 0.5).toFixed(2));
   }
 
-  function ignite(part, now, major) {
-    if (part.type === "building-window" || part.m === "glass") return;
-    const fireY = snapFireY(part.pos);
-    const key = `${part.group}:${Math.round(part.pos.x / 6)}:${Math.round(fireY / 3)}:${Math.round(part.pos.z / 6)}`;
+  function igniteAt(pos, group, now, major, intensityOverride = null) {
+    const fireY = snapFireY(pos);
+    const key = `${group}:${Math.round(finite(pos.x) / 4)}:${Math.round(fireY / 3)}:${Math.round(finite(pos.z) / 4)}`;
+    const targetIntensity = clamp(
+      intensityOverride ?? (major ? 0.96 : 0.78),
+      0.35,
+      1,
+    );
+    const burnMs = major ? 135000 : 95000;
     const existing = fires.get(key);
     if (existing) {
-      existing.until = Math.max(existing.until, now + 45000);
-      existing.intensity = Math.max(existing.intensity, major ? 0.92 : 0.62);
+      existing.until = Math.max(existing.until, now + burnMs);
+      existing.intensity = Math.max(existing.intensity, targetIntensity);
       return;
     }
     if (fires.size >= MAX_ACTIVE_FIRES) {
@@ -243,13 +248,18 @@ export async function setup(ctx) {
     }
     fires.set(key, {
       id: key,
-      x: Number(part.pos.x.toFixed(2)),
+      x: Number(finite(pos.x).toFixed(2)),
       y: fireY,
-      z: Number(part.pos.z.toFixed(2)),
-      buildingId: part.group,
-      intensity: major ? 0.9 : 0.6,
-      until: now + (major ? 72000 : 55000),
+      z: Number(finite(pos.z).toFixed(2)),
+      buildingId: group,
+      intensity: targetIntensity,
+      until: now + burnMs,
     });
+  }
+
+  function ignite(part, now, major) {
+    if (part.type === "building-window" || part.m === "glass") return;
+    igniteAt(part.pos, part.group, now, major);
   }
 
   function queuePartBreak(part, now, delayMs, blastContext = null, { cascaded = false } = {}) {
@@ -296,19 +306,37 @@ export async function setup(ctx) {
     groupStage.set(group, summary.stage);
     if (summary.stage === "breached" || summary.stage === "collapsed") {
       const style = groupParts[0]?.style ?? "interior";
+      const isCollapsed = summary.stage === "collapsed";
+      // Ignite multiple perimeter fire pockets around breached/collapsed ruins so fires visibly/audibly surround the wreck.
+      const fireCount = isCollapsed ? 4 : 2;
+      const spreadRadius = isCollapsed ? 6.5 : 4.2;
+      for (let i = 0; i < fireCount; i += 1) {
+        const angle = (i * Math.PI * 2) / fireCount + ((hashString(group) % 60) * Math.PI) / 180;
+        igniteAt(
+          {
+            x: summary.center.x + Math.cos(angle) * spreadRadius,
+            y: summary.center.y,
+            z: summary.center.z + Math.sin(angle) * spreadRadius,
+          },
+          group,
+          now,
+          Boolean(major || isCollapsed),
+          isCollapsed ? 1.0 : 0.86,
+        );
+      }
       ctx.events.emit("building:collapse", {
         buildingId: group,
         buildingName: resolveBuildingName(group),
         style,
         stage: summary.stage,
-        major: Boolean(major || summary.stage === "collapsed"),
+        major: Boolean(major || isCollapsed),
         brokenCount: summary.broken,
         totalCount: summary.total,
         brokenRatio: summary.ratio,
         x: summary.center.x,
         y: summary.center.y,
         z: summary.center.z,
-        radius: audibilityRadiusForStage("collapse", "stone", summary.stage === "collapsed"),
+        radius: audibilityRadiusForStage("collapse", "stone", isCollapsed),
         now,
       });
     }
@@ -612,7 +640,7 @@ export async function setup(ctx) {
       debris.set(bodyId, {
         id: bodyId,
         part,
-        until: now + 11000,
+        until: now + 16000,
         lastImpactAt: now,
       });
     }
@@ -635,7 +663,8 @@ export async function setup(ctx) {
       cascaded: part.cascaded,
     });
 
-    if (part.m === "wood" && (part.blastContext?.major || part.blastContext?.kind === "cannon")) {
+    if ((part.m === "wood" || part.type === "building-floor" || part.type === "building-wall")
+      && (part.blastContext?.major || part.blastContext?.kind === "cannon" || part.blastContext?.kind === "cannon-pierce")) {
       ignite(part, now, Boolean(part.blastContext?.major));
     }
     if (part.type === "building-stair") rebuildNav(part.group);
@@ -718,7 +747,7 @@ export async function setup(ctx) {
       if (contact.sequence <= contactCursor) continue;
       for (const obj of [contact.collider1?.worldObject, contact.collider2?.worldObject]) {
         const entry = debris.get(obj?.bodyId);
-        if (!entry || now - entry.lastImpactAt < 260 || finite(contact.maxForceMagnitude) < 22) continue;
+        if (!entry || now - entry.lastImpactAt < 190 || finite(contact.maxForceMagnitude) < 16) continue;
         const state = physics.dynamicBodyState(entry.id);
         if (state) {
           emitMaterialEvent(
@@ -878,9 +907,9 @@ export async function setup(ctx) {
     const snapshot = originalSnapshot(id, now);
     const listener = ctx.components.get(snapshot.spectator?.active ? snapshot.spectator.targetId : id, "Transform");
     const localFires = [...fires.values()]
-      .filter((fire) => listener && distance3(fire, listener) < 115)
+      .filter((fire) => listener && distance3(fire, listener) < 210)
       .sort((a, b) => distance3(a, listener) - distance3(b, listener))
-      .slice(0, 6);
+      .slice(0, 8);
     const buildings = buildingStatesList().map(({ bounds: _bounds, ...rest }) => rest);
     snapshot.destruction = {
       revision,
@@ -888,7 +917,7 @@ export async function setup(ctx) {
       buildings,
       fires: localFires.map((fire) => ({
         ...fire,
-        occlusion: clamp(finite(map.acousticOcclusionBetween?.(listener, fire)), 0, 0.55),
+        occlusion: clamp(finite(map.acousticOcclusionBetween?.(listener, fire)), 0, 0.42),
       })),
     };
     return snapshot;

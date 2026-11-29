@@ -555,16 +555,20 @@ function renderTutorialSetupStep(step = "root", { speak = true } = {}) {
       },
     ];
   } else if (step === "screen-reader") {
-    prompt = "Вы используете скринридер. Вы играете с подключённой клавиатурой или без клавиатуры, экранными кнопками?";
+    prompt = "Вы используете скринридер (NVDA, JAWS, VoiceOver, TalkBack и др.). Как вы будете управлять в игре: с клавиатуры, экранными кнопками на сенсорном экране или на геймпаде?";
     buttons = [
       {
-        label: "С клавиатурой",
+        label: "С клавиатуры",
         primary: true,
         onClick: () => launchTutorialWithProfile("keyboard"),
       },
       {
-        label: "Без клавиатуры (экранные кнопки)",
+        label: "Экранными кнопками (сенсорный экран)",
         onClick: () => launchTutorialWithProfile("touch-buttons"),
+      },
+      {
+        label: "На геймпаде",
+        onClick: () => renderTutorialSetupStep("gamepad-type"),
       },
       {
         label: "Назад",
@@ -589,10 +593,10 @@ function renderTutorialSetupStep(step = "root", { speak = true } = {}) {
       },
     ];
   } else {
-    prompt = "Добро пожаловать в обучение. Выберите, как вам удобнее играть: со скринридером, экранными кнопками, жестами на весь экран, с клавиатуры или на геймпаде. Способ управления можно поменять в любой момент.";
+    prompt = "Добро пожаловать в обучение. Выберите, как вам удобнее играть: со скринридером (NVDA, VoiceOver, TalkBack и др.), экранными кнопками, жестами на весь экран, с клавиатуры или на геймпаде. Способ управления можно поменять в любой момент.";
     buttons = [
       {
-        label: "Скринридер (VoiceOver)",
+        label: "Скринридер (NVDA, VoiceOver, TalkBack и др.)",
         primary: true,
         onClick: () => renderTutorialSetupStep("screen-reader"),
       },

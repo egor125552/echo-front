@@ -64,7 +64,7 @@ function createMenuUi() {
   section.setAttribute("aria-labelledby", "accessible-game-menu-title");
   section.innerHTML = `
     <h2 id="accessible-game-menu-title">Меню</h2>
-    <p id="accessible-game-menu-help">Каждый пункт меню — кнопка. Можно нажать пальцем или двойным касанием VoiceOver. В режиме жестов смах вверх и вниз по всему меню перелистывает пункты, короткое касание выбирает активный пункт, смах влево возвращает назад, смах вправо возвращает в игру.</p>
+    <p id="accessible-game-menu-help">Каждый пункт меню — кнопка. Можно нажать пальцем, активировать через скринридер (NVDA, VoiceOver, TalkBack и др.), выбрать стрелками и Enter на клавиатуре или крестовиной вверх-вниз и Крестиком (A) на геймпаде. В режиме жестов смах вверх и вниз по всему меню перелистывает пункты, короткое касание выбирает активный пункт, смах влево возвращает назад, смах вправо возвращает в игру.</p>
     <button id="accessible-game-menu-resume" type="button">Вернуться в игру</button>
     <ul id="accessible-game-menu-list"></ul>
     <p id="accessible-game-menu-status" role="status" aria-live="assertive" aria-atomic="true"></p>
@@ -386,7 +386,7 @@ export async function setup(ctx) {
     if (touchSettings) {
       const touchIndex = items.length;
       items.push({
-        label: `Управление на iPhone: ${touchMode === "gestures" ? "Жесты на весь экран" : "Кнопки"}`,
+        label: `Сенсорное управление: ${touchMode === "gestures" ? "Жесты на весь экран" : "Кнопки"}`,
         action: () => {
           const next = touchSettings.mode === "gestures" ? "buttons" : "gestures";
           touchSettings.setMode(next);

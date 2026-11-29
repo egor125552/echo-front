@@ -176,10 +176,10 @@ test("live Battle Royale: 185m Mini-Nuke destroys building at 120m+, updates rui
     now: now0 + 50,
   });
 
-  // Step 5.0 seconds of simulated time so wave + staggered post-blast cascade collapse fully unfold
+  // Step 8.5 seconds of simulated time so wave + stretched multi-act post-blast cascade collapse fully unfold
   const receivedEvents = [];
   let maxRubbleSpeed = 0;
-  for (let i = 1; i <= 100; i += 1) {
+  for (let i = 1; i <= 170; i += 1) {
     api.step(0.05, now0 + 50 + i * 50);
     const packets = api.eventsForPlayer(playerId, game.drainEvents());
     receivedEvents.push(...packets);
@@ -251,11 +251,12 @@ test("live Battle Royale: 185m Mini-Nuke destroys building at 120m+, updates rui
   assert.equal(launchEvents.length, 1);
   assert.ok(launchEvents[0].payload.targetBuildings.includes("Склад"), "4m launch inside Warehouse must report Склад in targetBuildings");
 
-  for (let i = 1; i <= 160; i += 1) {
+  for (let i = 1; i <= 200; i += 1) {
     api.step(0.05, now0 + 5300 + i * 50);
   }
   const afterWarehouseNuke = destruction.summary();
   assert.equal(afterWarehouseNuke.buildings.warehouse.stage, "collapsed", "Direct 4m nuke must completely collapse Warehouse");
+  assert.ok(afterWarehouseNuke.fires >= 4, `Collapsed warehouse must ignite multiple perimeter fire hotspots (>=4), got ${afterWarehouseNuke.fires}`);
   assert.equal(map.locationAt({ x: warehouseCenter.x, y: 0, z: warehouseCenter.z }), "Руины: Склад", "Collapsed warehouse must announce as Руины: Склад");
   assert.equal(map.surfaceAt({ x: warehouseCenter.x, y: 0, z: warehouseCenter.z }), "stone", "Collapsed warehouse must use crunchy stone rubble footsteps");
 
@@ -522,21 +523,98 @@ test("client building-destruction-audio triggers specialized element layers on b
     assert.ok(urls.some((u) => u.includes(token)), `Expected specialized layer "${token}" to play across destruction events`);
   }
 
-  // 7. Ruin ambience near collapsed warehouse emits spatial settling/creak cue using real snapshot.entities format
+  // 7. Ruin ambience + roaring multi-layer fire audio near collapsed burning warehouse
   const countBeforeAmbience = played.length;
   ctx.events.emit("game:snapshot", {
     mode: "battle-royale",
     entities: [{ id: "p1", x: 58, y: 0, z: 2, alive: true }],
     destruction: {
-      fires: [],
+      fires: [
+        { id: "warehouse:15:0:0", x: 62, y: 0.2, z: 1, intensity: 0.96, occlusion: 0.08 },
+      ],
       buildings: [
         { id: "warehouse", name: "Склад", style: "industrial", stage: "collapsed", x: 60, y: 2, z: 0 },
       ],
     },
   });
-  assert.ok(played.length > countBeforeAmbience, "Standing near collapsed ruins must emit subtle settling/creaking ambience cue");
+  const afterSnap = played.slice(countBeforeAmbience);
+  assert.ok(afterSnap.length >= 4, `Burning collapsed ruins must play fire-low, fire-crackle, fire-pop ignition, and ruin creak, got ${afterSnap.length}`);
+  assert.ok(afterSnap.some((p) => p.url.includes("fire-low") && p.opts.loop && p.opts.gain >= 1.3 && p.opts.radius >= 200), "Fire low bed must play loudly with wide 210m reach");
+  assert.ok(afterSnap.some((p) => p.url.includes("fire-crackle") && p.opts.loop && p.opts.gain >= 1.5), "Fire crackle loop must play clearly above ambient noise");
+  assert.ok(afterSnap.some((p) => p.url.includes("fire-pop") && p.opts.gain >= 1.1), "New burning ruin fire must emit immediate ignition fire-pop flare");
 
   ctx.events.emit("network:disconnected");
 });
+
+test("all building styles (interior, timber, multi-level, industrial, underground) execute every scheduled collapse act without throwing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const played = [];
+  const listeners = new Map();
+  const services = new Map();
+  const validUrls = new Set(listAllDestructionAudioKeys().map((k) => assetUrlForKey(k)));
+
+  const fakeAudio = {
+    load(url) {
+      assert.ok(validUrls.has(url), `Attempted to load unknown destruction audio URL: ${url}`);
+      return Promise.resolve({ url, duration: 1.2 });
+    },
+    playSpatialBuffer(buffer, pos, opts) {
+      played.push({ url: buffer.url, pos, opts });
+      return { source: { addEventListener() {}, stop() {} }, update() {}, setGain() {}, updateOcclusion() {}, fadeOut() {} };
+    },
+  };
+  services.set("audio", fakeAudio);
+  services.set("network", { playerId: "p1" });
+
+  const ctx = {
+    services: {
+      get: (k) => services.get(k),
+      provide: (k, v) => services.set(k, v),
+    },
+    events: {
+      on(name, fn) {
+        const list = listeners.get(name) ?? [];
+        list.push(fn);
+        listeners.set(name, list);
+      },
+      emit(name, payload) {
+        for (const fn of listeners.get(name) ?? []) fn(payload);
+      },
+    },
+  };
+
+  await setupDestructionAudio(ctx);
+  await services.get("destruction-audio").warmAll();
+
+  const styles = ["interior", "timber", "multi-level", "industrial", "underground"];
+  for (const style of styles) {
+    for (const stage of ["breached", "collapsed"]) {
+      const before = played.length;
+      ctx.events.emit("game:event", {
+        event: "building:collapse",
+        payload: {
+          buildingId: `${style}-${stage}`,
+          buildingName: style,
+          style,
+          stage,
+          x: 20,
+          y: 2,
+          z: 10,
+          radius: 680,
+          occlusion: 0.08,
+        },
+      });
+      // Advance mocked timers past all 5 acts (>11s) so EVERY scheduled callback runs!
+      t.mock.timers.tick(12_000);
+      const count = played.length - before;
+      assert.ok(count >= (stage === "collapsed" ? 20 : 10), `Style "${style}" stage "${stage}" should play full multi-act sequence, got ${count}`);
+      // Clear voices between styles so every style has full voice headroom
+      ctx.events.emit("network:disconnected");
+    }
+  }
+  assert.ok(played.some((p) => p.url.includes("tile-break")), "Interior collapse must play tile-break via assets.tile.hit");
+  assert.ok(played.some((p) => p.url.includes("fire-pop")), "Collapse sequence must include fire ignition flare-ups");
+});
+
 
 

@@ -157,9 +157,10 @@ export function evaluateBlastPartDamage(part, blastOrigin, options = {}) {
   const isGlassWave = isGlass && dist > radius * 0.85;
   const directCore = normalized <= (major ? 0.42 : 0.34);
   const ignite = !isGlass && (
-    (major && normalized <= 0.78 && damage >= 0.42)
-    || (part?.m === "wood" && damage >= 0.34)
-    || (!major && chargeRatio >= 0.45 && normalized <= 0.55 && damage >= 0.55)
+    (major && normalized <= 0.90 && damage >= 0.25)
+    || (part?.m === "wood" && damage >= 0.28)
+    || ((kind === "cannon" || kind === "cannon-pierce") && normalized <= 0.72 && damage >= 0.35)
+    || (!major && damage >= 0.48)
   );
 
   return {
@@ -198,34 +199,34 @@ export function computeDestructionDelayMs({
   }
 
   if (cascaded) {
-    const bandDelay = Math.max(0, Math.floor(finite(floorBand))) * 460;
-    const base = major ? 1550 : 880;
-    return Math.round(base + bandDelay + (jitter % 1350));
+    const bandDelay = Math.max(0, Math.floor(finite(floorBand))) * 920;
+    const base = major ? 2100 : 1250;
+    return Math.round(base + bandDelay + (jitter % 2100));
   }
 
   // Acoustic/blast wave arrival from epicenter (~265 m/s)
-  const waveMs = Math.min(920, Math.round((safeDist / SHOCKWAVE_SPEED_MPS) * 1000));
+  const waveMs = Math.min(960, Math.round((safeDist / SHOCKWAVE_SPEED_MPS) * 1000));
 
   if (material === "glass") {
     // Glass blows out right on the shockwave front with crisp high-frequency shatter!
-    return Math.round(55 + waveMs * 0.85 + (jitter % 180));
+    return Math.round(55 + waveMs * 0.85 + (jitter % 220));
   }
 
   const norm = clamp(safeDist / safeRadius, 0, 1);
   if (major) {
-    // Mini-Nuke: core panels blow at 0.52..1.35s right after the initial nuclear crack,
-    // mid/outer structures fold in a dramatic 1.35s..3.35s wave as thunder opens up!
-    if (norm <= 0.28) {
-      return Math.round(520 + waveMs * 0.65 + (jitter % 420));
+    // Mini-Nuke: core panels begin cracking at 0.55s and keep folding out to 3.1s,
+    // while mid/outer structures roll across 1.5s..5.4s so the collapse feels massive and sustained.
+    if (norm <= 0.30) {
+      return Math.round(550 + waveMs * 0.75 + (jitter % 1950));
     }
-    return Math.round(1150 + waveMs * 0.9 + norm * 1050 + (jitter % 760));
+    return Math.round(1450 + waveMs * 0.95 + norm * 1450 + (jitter % 1650));
   }
 
-  // Cannon / Mine / Electro-Slam: punchy breach + audible rubble follow-through
+  // Cannon / Mine / Electro-Slam: immediate punch + rolling secondary wall/roof failures
   if (norm <= 0.35) {
-    return Math.round(160 + waveMs * 0.6 + (jitter % 280));
+    return Math.round(160 + waveMs * 0.65 + (jitter % 880));
   }
-  return Math.round(460 + waveMs + norm * 680 + (jitter % 520));
+  return Math.round(580 + waveMs + norm * 1150 + (jitter % 1150));
 }
 
 /**

@@ -161,6 +161,9 @@ export async function setup(ctx) {
       cutAt: null,
       landedAt: null,
       launchAltitude: 0,
+      freefallTerminalSpeed: PARACHUTE_FREEFALL_TERMINAL_SPEED,
+      canopyTerminalSpeed: PARACHUTE_CANOPY_TERMINAL_SPEED,
+      targetCanopySeconds: null,
       lastImpactSpeed: 0,
       lastLandingDamage: 0,
       simulatedVerticalVelocity: 0,
@@ -296,6 +299,18 @@ export async function setup(ctx) {
     const x = Number.isFinite(Number(options.x)) ? Number(options.x) : transform.x;
     const z = Number.isFinite(Number(options.z)) ? Number(options.z) : transform.z;
     const angle = Number.isFinite(Number(options.angle)) ? Number(options.angle) : transform.angle;
+    const requestedFreefall = Number(options.freefallTerminalSpeed);
+    const freefallTerminalSpeed = Number.isFinite(requestedFreefall) && requestedFreefall > 0
+      ? clamp(requestedFreefall, 8, PARACHUTE_FREEFALL_TERMINAL_SPEED)
+      : PARACHUTE_FREEFALL_TERMINAL_SPEED;
+    const requestedCanopy = Number(options.canopyTerminalSpeed);
+    const canopyTerminalSpeed = Number.isFinite(requestedCanopy) && requestedCanopy > 0
+      ? clamp(requestedCanopy, PARACHUTE_CANOPY_TERMINAL_SPEED, 14)
+      : PARACHUTE_CANOPY_TERMINAL_SPEED;
+    const requestedTargetSeconds = Number(options.targetCanopySeconds);
+    const targetCanopySeconds = Number.isFinite(requestedTargetSeconds) && requestedTargetSeconds > 0
+      ? clamp(requestedTargetSeconds, 5, 60)
+      : null;
     movement.teleport(entityId, { x, y: altitude, z, angle });
     const state = ensureState(entityId);
     Object.assign(state, {
@@ -307,6 +322,9 @@ export async function setup(ctx) {
       cutAt: null,
       landedAt: null,
       launchAltitude: altitude,
+      freefallTerminalSpeed,
+      canopyTerminalSpeed,
+      targetCanopySeconds,
       lastImpactSpeed: 0,
       lastLandingDamage: 0,
       simulatedVerticalVelocity: -1.5,
@@ -364,6 +382,12 @@ export async function setup(ctx) {
     state.landingApproachAnnounced = false;
     state.inflation = 0;
     state.brake = 0;
+    if (Number.isFinite(state.targetCanopySeconds) && state.targetCanopySeconds > 0 && Number.isFinite(state.groundDistance)) {
+      const flareDropMeters = 8.5;
+      const steadySeconds = Math.max(2, state.targetCanopySeconds - 2.6);
+      const desiredCanopySpeed = Math.max(0, state.groundDistance - flareDropMeters) / steadySeconds;
+      state.canopyTerminalSpeed = clamp(desiredCanopySpeed, PARACHUTE_CANOPY_TERMINAL_SPEED, 12);
+    }
     const requestedGlide = Math.max(0, Number(initialGlideSpeed) || 0);
     state.glideSpeed = requestedGlide > 0
       ? clamp(requestedGlide, 1.2, PARACHUTE_MAX_GLIDE_SPEED)
@@ -437,7 +461,14 @@ export async function setup(ctx) {
       transform.stepDistance = PARACHUTE_STEP_DISTANCE_SENTINEL;
       probeGround(entity.id, transform, state);
 
-      let terminalSpeed = PARACHUTE_FREEFALL_TERMINAL_SPEED;
+      const freefallLimit = Number.isFinite(state.freefallTerminalSpeed) && state.freefallTerminalSpeed > 0
+        ? state.freefallTerminalSpeed
+        : PARACHUTE_FREEFALL_TERMINAL_SPEED;
+      const canopyLimit = Number.isFinite(state.canopyTerminalSpeed) && state.canopyTerminalSpeed > 0
+        ? state.canopyTerminalSpeed
+        : PARACHUTE_CANOPY_TERMINAL_SPEED;
+
+      let terminalSpeed = freefallLimit;
       let maximumDeceleration = Infinity;
 
       if (state.phase === "deployed") {
@@ -450,8 +481,8 @@ export async function setup(ctx) {
         const inflationElapsed = Math.max(0, now - Number(state.deployedAt || now));
         state.inflation = clamp(inflationElapsed / PARACHUTE_INFLATION_MS, 0, 1);
         const inflationCurve = smoothstep(state.inflation);
-        terminalSpeed = PARACHUTE_FREEFALL_TERMINAL_SPEED
-          + (PARACHUTE_CANOPY_TERMINAL_SPEED - PARACHUTE_FREEFALL_TERMINAL_SPEED) * inflationCurve;
+        terminalSpeed = freefallLimit
+          + (canopyLimit - freefallLimit) * inflationCurve;
         maximumDeceleration = PARACHUTE_MAX_OPENING_DECEL;
 
         const shouldBeginLanding = state.inflation >= 0.95
@@ -494,12 +525,12 @@ export async function setup(ctx) {
         const flare = clamp(automaticFlare + manualFlare, 0, 1);
 
         if (state.inflation >= 0.98) {
-          terminalSpeed = PARACHUTE_CANOPY_TERMINAL_SPEED
+          terminalSpeed = canopyLimit
             + PARACHUTE_MAX_TURN_SINK * bankRatio * bankRatio
             + PARACHUTE_BRAKE_SINK * state.brake * (1 - flare);
           if (flare > 0) {
             terminalSpeed += (PARACHUTE_FLARE_TERMINAL_SPEED - terminalSpeed) * flare;
-            maximumDeceleration = 6;
+            maximumDeceleration = Math.max(6, (canopyLimit - PARACHUTE_FLARE_TERMINAL_SPEED) * 1.1);
           }
         }
 
@@ -676,11 +707,16 @@ export async function setup(ctx) {
     }
   }
 
+  function initialLaunchOptions(entityId) {
+    if (!ctx.services.has("battle-royale-tutorial")) return {};
+    return ctx.services.get("battle-royale-tutorial")?.initialParachuteLaunchOptions?.(entityId) ?? {};
+  }
+
   ctx.events.on("entity:spawned", ({ entityId, spec }) => {
     if (spec?.bot) return;
     ensureState(entityId);
     if (battleRoyale.isActive() && isHuman(entityId)) {
-      launch(entityId, {}, Date.now());
+      launch(entityId, initialLaunchOptions(entityId), Date.now());
     }
   });
 
@@ -709,7 +745,7 @@ export async function setup(ctx) {
       if (!entity.alive || entity.bot || entity.kind !== "human") continue;
       const state = ensureState(entity.id);
       if (state.airborne) continue;
-      launch(entity.id, {}, Number(startedAt) || Date.now());
+      launch(entity.id, initialLaunchOptions(entity.id), Number(startedAt) || Date.now());
     }
   });
 
