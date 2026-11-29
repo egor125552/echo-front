@@ -26,13 +26,15 @@ export async function setup(ctx) {
   let navigationTogglePressed = false;
   let navigationFacePressed = false;
   let connected = Boolean(network.connected);
+  let currentMode = null;
   let guidanceEnabled = false;
   let guidanceSnapshotInitialized = false;
   let confirmationTimer = null;
   let expectedState = null;
 
-  function announce(text) {
-    if (!text || network.tutorial) return;
+  function announce(text, { allowInTutorial = false } = {}) {
+    if (!text) return;
+    if (network.tutorial && !allowInTutorial) return;
     if (live) {
       live.textContent = "";
       requestAnimationFrame(() => { live.textContent = text; });
@@ -45,12 +47,12 @@ export async function setup(ctx) {
       speechStatus.textContent = text;
       speechStatus.dataset.state = "error";
     }
-    announce(text);
+    announce(text, { allowInTutorial: true });
     console.error("[Echo Front navigation]", text);
   }
 
   function enabledMessage(targetName = null) {
-    return `Автоведение включено. Веду к цели: ${targetName || "цель"}.`;
+    return `Автоведение включено к цели: ${targetName || "цель"}. Игра сама поворачивает и ведёт тебя к выбранной точке — осталось только нажать и держать Вперёд.`;
   }
 
   function clearConfirmation() {
@@ -70,7 +72,7 @@ export async function setup(ctx) {
     confirmationTimer = setTimeout(() => {
       confirmationTimer = null;
       expectedState = null;
-      showNavigationProblem("Ошибка автоведения: команда Y не подтверждена игрой.");
+      showNavigationProblem("Ошибка автоведения: команда не подтверждена игрой.");
     }, GUIDANCE_CONFIRM_TIMEOUT_MS);
   }
 
@@ -108,6 +110,14 @@ export async function setup(ctx) {
 
   function trigger(action) {
     if (!connected) return;
+    if (action === "face" && currentMode && currentMode !== "battle-royale") {
+      clearConfirmation();
+      announce(
+        "Автоведение работает в Королевской битве: вы выбираете точку на Карте, включаете автоведение, и игра сама ведёт вас до этой точки — останется только нажать Вперёд.",
+        { allowInTutorial: true },
+      );
+      return;
+    }
     if (action === "next") navigationNextPressed = true;
     else if (action === "toggle") navigationTogglePressed = true;
     else if (action === "face") navigationFacePressed = true;
@@ -144,6 +154,7 @@ export async function setup(ctx) {
   ctx.events.on("network:reconnected", () => { connected = true; });
   ctx.events.on("network:disconnected", () => {
     connected = false;
+    currentMode = null;
     clearConfirmation();
     guidanceEnabled = false;
     guidanceSnapshotInitialized = false;
@@ -154,6 +165,7 @@ export async function setup(ctx) {
   });
 
   ctx.events.on("game:snapshot", (snapshot) => {
+    if (snapshot?.mode) currentMode = snapshot.mode;
     if (snapshot?.mode !== "battle-royale" || !snapshot.navigationGuidance) return;
     const next = Boolean(snapshot.navigationGuidance.enabled);
     const targetName = snapshot.navigationGuidance.targetName || null;
@@ -177,7 +189,7 @@ export async function setup(ctx) {
       const changed = !guidanceEnabled;
       guidanceEnabled = true;
       syncGuidanceButtons();
-      if (changed) announce(enabledMessage(payload.targetName));
+      if (changed) announce(enabledMessage(payload.targetName), { allowInTutorial: true });
       return;
     }
 
@@ -187,15 +199,24 @@ export async function setup(ctx) {
       const changed = guidanceEnabled;
       guidanceEnabled = false;
       syncGuidanceButtons();
-      if (changed && payload.reason === "toggle") announce("Автоведение выключено. Управление ручное.");
+      if (changed && payload.reason === "toggle") {
+        announce("Автоведение выключено. Управление ручное.", { allowInTutorial: true });
+      }
       return;
     }
 
     if (packet.event !== "navigation:face-unavailable") return;
     clearConfirmation();
-    if (payload.reason === "no-target") announce("Сначала выберите цель навигации.");
-    else if (payload.reason === "no-route") announce("Не удалось построить маршрут к выбранной цели.");
-    else announce("Сейчас включить автоведение нельзя.");
+    if (payload.reason === "no-target") {
+      announce(
+        "Сначала выберите точку на Карте. Когда цель выбрана и включено автоведение, игра сама ведёт вас до этой точки — останется только нажать Вперёд.",
+        { allowInTutorial: true },
+      );
+    } else if (payload.reason === "no-route") {
+      announce("Не удалось построить маршрут к выбранной цели.", { allowInTutorial: true });
+    } else {
+      announce("Сейчас включить автоведение нельзя.", { allowInTutorial: true });
+    }
   });
 
   syncGuidanceButtons();

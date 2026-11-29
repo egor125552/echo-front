@@ -10,7 +10,11 @@ const TURN_MAX_OFFSET_PX = 110;
 const SWIPE_MIN_DISTANCE_PX = 46;
 const TAP_MAX_MOVE_PX = 20;
 const TAP_MAX_DURATION_MS = 260;
+const TWO_FINGER_TAP_MAX_MOVE_PX = 40;
+const TWO_FINGER_TAP_MAX_DURATION_MS = 450;
+const TWO_FINGER_TURN_COMMIT_PX = 36;
 const DOUBLE_TAP_WINDOW_MS = 300;
+const TWO_FINGER_DOUBLE_TAP_WINDOW_MS = 340;
 const DOUBLE_TAP_DISTANCE_PX = 90;
 const SINGLE_HOLD_MS = 500;
 
@@ -56,6 +60,7 @@ export async function setup(ctx) {
   let sessionMaxTouches = 0;
   let multiTouchUsed = false;
   let twoFingerSwipeTriggered = false;
+  let twoFingerTurnCommitted = false;
   let fourFingerSwipeTriggered = false;
   let singleHoldTimer = null;
   let singleHoldTriggered = false;
@@ -66,6 +71,8 @@ export async function setup(ctx) {
   let twoFingerTapCount = 0;
   let lastTwoFingerTapAt = 0;
   let nukeAiming = false;
+  let currentMode = null;
+  let tutorialReloadPhase = false;
 
   function gameActive() {
     return !panel.hidden && controlSettings.mode === "gestures"
@@ -206,7 +213,14 @@ export async function setup(ctx) {
   }
 
   function handleTwoFingerTap(now) {
-    if (twoFingerTapCount > 0 && now - lastTwoFingerTapAt <= DOUBLE_TAP_WINDOW_MS) {
+    // In TDM or during the tutorial manual-reload step, two-finger single tap is
+    // strictly reload (no armor plates or stimulants), so commit immediately with zero lag.
+    if (!nukeAiming && (currentMode === "tdm" || tutorialReloadPhase)) {
+      commitTwoFingerTap(1);
+      return;
+    }
+
+    if (twoFingerTapCount > 0 && now - lastTwoFingerTapAt <= TWO_FINGER_DOUBLE_TAP_WINDOW_MS) {
       twoFingerTapCount += 1;
     } else {
       twoFingerTapCount = 1;
@@ -222,7 +236,7 @@ export async function setup(ctx) {
     pendingTwoFingerTapTimer = setTimeout(() => {
       pendingTwoFingerTapTimer = null;
       commitTwoFingerTap(countSnapshot);
-    }, DOUBLE_TAP_WINDOW_MS);
+    }, TWO_FINGER_DOUBLE_TAP_WINDOW_MS);
   }
 
   function updateSingleFingerMovement(primary) {
@@ -287,6 +301,9 @@ export async function setup(ctx) {
 
     // Horizontal two-finger drag rotates the camera/facing direction.
     if (Math.abs(avgDx) >= MOVE_DEAD_ZONE_PX && Math.abs(avgDx) >= Math.abs(avgDy)) {
+      if (Math.abs(avgDx) >= TWO_FINGER_TURN_COMMIT_PX) {
+        twoFingerTurnCommitted = true;
+      }
       const signed = Math.sign(avgDx) * Math.max(0.35, (Math.abs(avgDx) - MOVE_DEAD_ZONE_PX) / TURN_MAX_OFFSET_PX);
       setTurn(signed);
     } else {
@@ -373,6 +390,7 @@ export async function setup(ctx) {
     sessionMaxTouches = 1;
     multiTouchUsed = false;
     twoFingerSwipeTriggered = false;
+    twoFingerTurnCommitted = false;
     fourFingerSwipeTriggered = false;
     singleHoldTriggered = false;
     cancelSingleHold();
@@ -404,7 +422,13 @@ export async function setup(ctx) {
       }
     } else if (!multiTouchUsed && duration <= TAP_MAX_DURATION_MS && maxMove <= TAP_MAX_MOVE_PX) {
       handleSingleFingerTap(x, y, now);
-    } else if (maxTouches === 2 && !twoFingerSwipeTriggered && duration <= TAP_MAX_DURATION_MS && maxMove <= TAP_MAX_MOVE_PX) {
+    } else if (
+      maxTouches === 2
+      && !twoFingerSwipeTriggered
+      && !twoFingerTurnCommitted
+      && duration <= TWO_FINGER_TAP_MAX_DURATION_MS
+      && maxMove <= TWO_FINGER_TAP_MAX_MOVE_PX
+    ) {
       handleTwoFingerTap(now);
     } else if (maxTouches >= 4 && !fourFingerSwipeTriggered && duration <= 320 && maxMove <= 30) {
       input.triggerVirtualAction?.("navigation-face");
@@ -417,6 +441,7 @@ export async function setup(ctx) {
     sessionMaxTouches = 0;
     multiTouchUsed = false;
     twoFingerSwipeTriggered = false;
+    twoFingerTurnCommitted = false;
     fourFingerSwipeTriggered = false;
     singleHoldTriggered = false;
   }
@@ -533,15 +558,20 @@ export async function setup(ctx) {
     sessionMaxTouches = 0;
     multiTouchUsed = false;
     twoFingerSwipeTriggered = false;
+    twoFingerTurnCommitted = false;
     fourFingerSwipeTriggered = false;
     singleHoldTriggered = false;
   }
 
   ctx.events.on("game:snapshot", (snapshot) => {
     nukeAiming = Boolean(snapshot?.specialOps?.nukeAiming);
+    currentMode = snapshot?.mode ?? currentMode;
+    tutorialReloadPhase = Boolean(snapshot?.tutorial?.enabled && snapshot?.tutorial?.phase === "reload");
   });
   ctx.events.on("network:disconnected", () => {
     nukeAiming = false;
+    currentMode = null;
+    tutorialReloadPhase = false;
   });
   ctx.events.on("touch-control:mode-changed", reset);
   ctx.events.on("ui:menu", ({ open } = {}) => { if (open) reset(); });

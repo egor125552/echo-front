@@ -575,6 +575,23 @@ function renderTutorialSetupStep(step = "root", { speak = true } = {}) {
         onClick: () => renderTutorialSetupStep("choose-method"),
       },
     ];
+  } else if (step === "gestures-warning") {
+    prompt = "Важно: если вы играете жестами на весь экран, обязательно выключите VoiceOver, TalkBack или другой сенсорный скринридер, потому что скринридер перехватывает касания одним, двумя и тремя пальцами — например, перезарядку двумя пальцами и огонь тремя. Если вы хотите играть со включённым скринридером, выберите Экранные кнопки.";
+    buttons = [
+      {
+        label: "Выключу скринридер — начать с жестами",
+        primary: true,
+        onClick: () => launchTutorialWithProfile("touch-gestures"),
+      },
+      {
+        label: "Играть экранными кнопками (со скринридером)",
+        onClick: () => launchTutorialWithProfile("touch-buttons"),
+      },
+      {
+        label: "Назад",
+        onClick: () => renderTutorialSetupStep("choose-method"),
+      },
+    ];
   } else if (step === "gamepad-type") {
     prompt = "Какой у вас геймпад? Это джойстик от PlayStation или обычный геймпад?";
     buttons = [
@@ -593,7 +610,7 @@ function renderTutorialSetupStep(step = "root", { speak = true } = {}) {
       },
     ];
   } else {
-    prompt = "Добро пожаловать в обучение. Выберите, как вам удобнее играть: со скринридером (NVDA, VoiceOver, TalkBack и др.), экранными кнопками, жестами на весь экран, с клавиатуры или на геймпаде. Способ управления можно поменять в любой момент.";
+    prompt = "Добро пожаловать в обучение. Выберите, как вам удобнее играть: со скринридером (NVDA, VoiceOver, TalkBack и др.), экранными кнопками, жестами на весь экран (нужно выключить VoiceOver и TalkBack), с клавиатуры или на геймпаде. Способ управления можно поменять в любой момент.";
     buttons = [
       {
         label: "Скринридер (NVDA, VoiceOver, TalkBack и др.)",
@@ -605,8 +622,8 @@ function renderTutorialSetupStep(step = "root", { speak = true } = {}) {
         onClick: () => launchTutorialWithProfile("touch-buttons"),
       },
       {
-        label: "Жесты на весь экран",
-        onClick: () => launchTutorialWithProfile("touch-gestures"),
+        label: "Жесты на весь экран (выключите VoiceOver / TalkBack)",
+        onClick: () => renderTutorialSetupStep("gestures-warning"),
       },
       {
         label: "Клавиатура",

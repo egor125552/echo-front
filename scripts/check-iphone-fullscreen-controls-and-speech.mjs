@@ -153,6 +153,23 @@ test("iPhone defaults to accessible buttons and gestures only work when selected
     assert(triggeredActions.includes("nuke-cycle-next"), "two-finger swipe up while aiming nuke must cycle distance");
     events.emit("game:snapshot", { specialOps: { nukeAiming: false } });
 
+    // Two-finger single tap with realistic slight finger shift (28px) in TDM tutorial reload phase
+    // must trigger manual reload immediately without waiting for double/triple tap timeout!
+    events.emit("game:snapshot", { mode: "tdm", tutorial: { enabled: true, phase: "reload" } });
+    triggeredActions.length = 0;
+    dispatch("touchstart", [finger(100, 120, 1), finger(148, 124, 2)]);
+    dispatch("touchmove", [finger(126, 124, 1), finger(174, 128, 2)]);
+    dispatch("touchend", [finger(126, 124, 1), finger(174, 128, 2)]);
+    assert(triggeredActions.includes("reload"), "two-finger single tap in tutorial reload phase must trigger reload immediately even with 26-28px micro-shift");
+
+    // Deliberate 2-finger horizontal turn (>= 40px) must NOT trigger reload
+    triggeredActions.length = 0;
+    dispatch("touchstart", [finger(100, 120, 1), finger(148, 120, 2)]);
+    dispatch("touchmove", [finger(175, 120, 1), finger(223, 120, 2)]);
+    dispatch("touchend", [finger(175, 120, 1), finger(223, 120, 2)]);
+    assert(!triggeredActions.includes("reload"), "deliberate two-finger camera turn must not fire reload");
+    events.emit("game:snapshot", { mode: "battle-royale", tutorial: { enabled: false } });
+
     menu.hidden = false;
     assert.equal(dispatch("touchstart", finger(90, 120)), false,
       "a screen-reader menu should not trigger game gestures");

@@ -251,6 +251,86 @@ test("UI and setup dialog are screen-reader-agnostic instead of VoiceOver-only",
   assert.doesNotMatch(html, /Навигация сообщает направление и расстояние/);
   assert.match(html, /NVDA/);
   assert.match(html, /рекомендуется со скринридером/);
+  assert.match(html, /без наушников/i);
+  assert.match(html, /остаётся только нажать Вперёд/i);
+  assert.match(bootstrap, /step === "gestures-warning"/);
+  assert.match(bootstrap, /выключите VoiceOver/i);
+
+  const gesturesMove = tutorialMessageFor("tdm", "move-forward", { profile: "touch-gestures" });
+  assert.match(gesturesMove, /выключи его/i);
+  const buttonsFollow = tutorialMessageFor("battle-royale", "follow-navigation", { profile: "touch-buttons" });
+  assert.match(buttonsFollow, /выбираешь точку на Карте/i);
+  assert.match(buttonsFollow, /только нажать Вперёд/i);
+  assert.match(buttonsFollow, /без наушников/i);
+});
+
+test("battle-royale-navigation-face clearly explains auto-guidance in TDM, tutorial no-target, and enabled states", async () => {
+  const { setup: setupNavFace } = await import("../public/client/plugins/battle-royale-navigation-face.js");
+  const old = {
+    document: globalThis.document,
+    window: globalThis.window,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+  };
+  const faceButton = {
+    dataset: { navigationAction: "face" },
+    attrs: {},
+    listeners: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+  };
+  globalThis.document = {
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === "[data-navigation-action]" ? [faceButton] : []),
+  };
+  globalThis.window = { addEventListener() {} };
+  globalThis.requestAnimationFrame = (cb) => { cb(); return 1; };
+
+  try {
+    const events = new EventBus();
+    const spoken = [];
+    const services = new Map([
+      ["input", { sample: () => ({}) }],
+      ["network", { connected: true, tutorial: true, playerId: "p1" }],
+      ["audio", { resume: () => Promise.resolve() }],
+      ["speech", { say: (text) => spoken.push(text) }],
+    ]);
+    const ctx = {
+      events,
+      services: {
+        get: (k) => services.get(k),
+        has: (k) => services.has(k),
+        provide: (k, v) => services.set(k, v),
+      },
+    };
+    await setupNavFace(ctx);
+
+    // 1. Clicking Auto-guidance during TDM tutorial must explain clearly instead of staying silent or timing out
+    events.emit("game:snapshot", { mode: "tdm" });
+    faceButton.listeners.click({ preventDefault() {} });
+    assert.match(spoken.at(-1), /выбираете точку на Карте/i);
+    assert.match(spoken.at(-1), /нажать Вперёд/i);
+
+    // 2. In BR tutorial with no target selected, must speak clearly even while network.tutorial === true
+    events.emit("game:snapshot", { mode: "battle-royale", navigationGuidance: { enabled: false } });
+    events.emit("game:event", {
+      event: "navigation:face-unavailable",
+      payload: { entityId: "p1", reason: "no-target" },
+    });
+    assert.match(spoken.at(-1), /Сначала выберите точку на Карте/i);
+    assert.match(spoken.at(-1), /нажать Вперёд/i);
+
+    // 3. When enabled on a target, tells player they only need to press Forward
+    events.emit("game:event", {
+      event: "navigation:guidance-enabled",
+      payload: { entityId: "p1", targetName: "Ящик" },
+    });
+    assert.match(spoken.at(-1), /Автоведение включено к цели: Ящик/i);
+    assert.match(spoken.at(-1), /Вперёд/i);
+  } finally {
+    globalThis.document = old.document;
+    globalThis.window = old.window;
+    globalThis.requestAnimationFrame = old.requestAnimationFrame;
+  }
 });
 
 test("gamepad Share/View and Options do not suffer same-frame open-then-close race when menus service is registered", async () => {
