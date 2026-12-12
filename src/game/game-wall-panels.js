@@ -9,7 +9,7 @@ export function gameWallPanels(spec){
   const part=(offset,span,bottom,h,extra={})=>{
     if(span<.025||h<.025)return;
     const {glazing,...base}=spec;
-    result.push({...base,...extra,x:spec.x+(alongX?offset:0),z:spec.z+(alongX?0:offset),
+    result.push({...base,storeyY:y,...extra,x:spec.x+(alongX?offset:0),z:spec.z+(alongX?0:offset),
       y:y+bottom,height:h,hx:alongX?span/2:spec.hx,hz:alongX?spec.hz:span/2});
   };
   for(let i=0;i<count;i++){
@@ -17,8 +17,8 @@ export function gameWallPanels(spec){
     const side=(segment-opening)/2, sill=.92, paneH=Math.min(1.18,height-sill-.4);
     part(center-(opening+side)/2,side,0,height);
     part(center+(opening+side)/2,side,0,height);
-    part(center,opening,0,sill);
-    part(center,opening,sill+paneH,height-sill-paneH);
+    part(center,opening,0,sill,{sill:true});
+    part(center,opening,sill+paneH,height-sill-paneH,{lintel:true});
     part(center,opening,sill,paneH,{kind:"building-window",material:"glass",accessibleName:"окно",acousticOcclusion:.48});
   }
   return result;

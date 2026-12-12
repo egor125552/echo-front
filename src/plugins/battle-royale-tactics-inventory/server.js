@@ -50,7 +50,7 @@ export async function setup(ctx) {
     if (!map) return [];
     const list = [];
     for (const wall of map.walls ?? []) {
-      if (!wall || wall.kind === "building-floor" || wall.kind === "building-stair") continue;
+      if (!wall || wall.destroyed || wall.kind === "building-window" || wall.kind === "building-floor" || wall.kind === "building-stair") continue;
       list.push({
         id: wall.id ?? null,
         kind: wall.kind ?? "wall",
@@ -110,7 +110,7 @@ export async function setup(ctx) {
     }
 
     for (const wall of map?.walls ?? []) {
-      if (!wall || wall.kind === "building-floor" || wall.kind === "building-stair") continue;
+      if (!wall || wall.destroyed || wall.kind === "building-window" || wall.kind === "building-floor" || wall.kind === "building-stair") continue;
       const topY = finite(wall.y) + finite(wall.height, 2.6);
       if (topY < py + 0.45 || finite(wall.y) > py + 1.45) continue;
       const dx = px - finite(wall.x);

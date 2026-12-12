@@ -104,6 +104,15 @@ export function audibilityRadiusForStage(stage, material = "stone", major = fals
  * without artificial 80m clamps, plus extended overpressure glass blowout.
  */
 export function evaluateBlastPartDamage(part, blastOrigin, options = {}) {
+  return evaluateWave(part, blastOrigin, options, false);
+}
+
+// Inner loop for local damage. Skip result allocation and formatting per brick.
+export function blastDamageAt(part, blastOrigin, options) {
+  return evaluateWave(part, blastOrigin, options, true);
+}
+
+function evaluateWave(part, blastOrigin, options, damageOnly) {
   const radius = clamp(finite(options.blastRadius, 14), 2, MAX_BLAST_RADIUS_METERS);
   const major = Boolean(options.major);
   const chargeRatio = clamp(finite(options.chargeRatio, 0), 0, 1);
@@ -116,6 +125,7 @@ export function evaluateBlastPartDamage(part, blastOrigin, options = {}) {
     : radius;
 
   if (dist > effectiveRadius) {
+    if (damageOnly) return 0;
     return {
       hit: false,
       damage: 0,
@@ -153,7 +163,8 @@ export function evaluateBlastPartDamage(part, blastOrigin, options = {}) {
     basePower *= 0.88;
   }
 
-  const damage = Number((basePower * falloff).toFixed(4));
+  const damage = Math.round(basePower * falloff * 1e4) / 1e4;
+  if (damageOnly) return damage > .04 ? damage : 0;
   const isGlassWave = isGlass && dist > radius * 0.85;
   const directCore = normalized <= (major ? 0.42 : 0.34);
   const ignite = !isGlass && (
@@ -322,7 +333,10 @@ export function computeDebrisLaunchVelocity({
   };
 }
 
-const LOAD_BEARING_TYPES = new Set(["building-wall", "building-window", "building-door"]);
+function structuralWeight(part) {
+  if (part.type !== "building-wall" || part.lintel || part.sill) return 0;
+  return part.shape ? 2 * part.shape.extent[part.shape.u] : 1;
+}
 
 /**
  * Structural cascade solver: groups a building's parts by floor band.
@@ -351,11 +365,10 @@ export function findUnsupportedUpperParts(buildingParts = [], options = {}) {
       bands.set(band, bucket);
     }
     bucket.parts.push(part);
-    if (LOAD_BEARING_TYPES.has(part.type) && !part.protectedSupport) {
-      bucket.loadTotal += 1;
-      if (part.state === "broken" || part.state === "queued") {
-        bucket.loadLost += 1;
-      }
+    const weight = structuralWeight(part);
+    if (weight && !part.protectedSupport) {
+      bucket.loadTotal += weight;
+      bucket.loadLost += weight * (part.state === "broken" ? 1 : part.loss ?? 0);
     }
   }
 
@@ -396,10 +409,21 @@ export function evaluateBuildingStage(buildingParts = []) {
   let sumY = 0;
   let sumZ = 0;
   let countPos = 0;
+  let wallWeight = 0, wallLoss = 0, wallBreaks = 0, lostArea = 0;
+  let sections = 0, sectionsLost = 0;
 
   for (const part of buildingParts) {
     if (!part || part.protectedSupport) continue;
     total += 1;
+    const weight = structuralWeight(part);
+    const loss = part.state === "broken" ? 1 : part.loss ?? 0;
+    wallWeight += weight;
+    wallLoss += weight * loss;
+    if (weight && loss === 1) wallBreaks++;
+    if (weight) lostArea += weight * (part.height ?? 2.8) * loss;
+    const count = part.fracturable ? part.shape.count : 1;
+    sections += count;
+    sectionsLost += loss === 1 ? count : part.grid?.lostUnits ?? 0;
     if (part.state === "broken") broken += 1;
     else if (part.state === "damaged" || part.state === "queued") damaged += 1;
     if (part.pos) {
@@ -411,9 +435,11 @@ export function evaluateBuildingStage(buildingParts = []) {
   }
 
   const ratio = total > 0 ? broken / total : 0;
-  const stage = ratio >= 0.45
+  // Glazing and doors can be lost without destroying a single support.
+  const fraction = wallWeight ? wallLoss / wallWeight : 0;
+  const stage = fraction >= .78
     ? "collapsed"
-    : broken >= 2 || ratio >= 0.14
+    : wallBreaks >= 2 || lostArea >= 1.6 || fraction >= .14
       ? "breached"
       : damaged > 0 || broken > 0
         ? "damaged"
@@ -423,6 +449,7 @@ export function evaluateBuildingStage(buildingParts = []) {
     total,
     broken,
     damaged,
+    sections, sectionsLost,
     ratio: Number(ratio.toFixed(3)),
     stage,
     center: countPos > 0

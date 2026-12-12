@@ -233,7 +233,9 @@ export async function setup(ctx) {
   const map = ctx.services.get("map");
   const buildingNavigation = ctx.services.get("building-navigation");
   const originalNavigationWaypoint = map.navigationWaypoint.bind(map);
-  const stair = stairBounds(map);
+  const ramp = map.walls?.find((w) => w.kind === "building-stair" && !w.buildingId);
+  const originalStair = stairBounds(map);
+  const currentStair = () => ramp?.destroyed ? null : originalStair;
 
   function requiredWaypoints(from, target) {
     if (!from || !target) return [];
@@ -308,7 +310,9 @@ export async function setup(ctx) {
       return first;
     }
 
+    const stair = currentStair();
     const semantic = originalNavigationWaypoint(from, target);
+    if ((!stair || ramp?.landingLost) && semantic?.kind === "stair") return null;
 
     if (
       semantic?.kind === "stair"
@@ -344,7 +348,7 @@ export async function setup(ctx) {
 
   map.navigationWaypoint = navigationWaypoint;
   ctx.services.provide("ground-navigation", {
-    stair,
+    get stair() { return currentStair(); },
     waypoint: navigationWaypoint,
     requiredWaypoints,
     buildingLocation: buildingNavigation.locationFor,
@@ -352,7 +356,7 @@ export async function setup(ctx) {
     unregisterBuilding: buildingNavigation.unregisterBuilding,
     buildings: buildingNavigation.list,
     bypassWaypoint(from, target) {
-      return groundFloorBypassWaypoint(from, target, { building: map.building, stair });
+      return groundFloorBypassWaypoint(from, target, { building: map.building, stair: currentStair() });
     },
     buildingBypassWaypoint(from, target, building = map.building) {
       return buildingDoorBypassWaypoint(from, target, building);

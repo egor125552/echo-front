@@ -1,7 +1,10 @@
+import { panelShape, nearestPoint, hasMaterial, damagePanel, releaseUnits, remainingBoxes } from "./fracture.js";
+import { localFailures, breachRoutes } from "./support.js";
 import { legacyBuildingTopology } from "../battle-royale-building-navigation/server.js";
 import {
   DESTRUCTION_KIND_SET,
   audibilityRadiusForStage,
+  blastDamageAt,
   clamp,
   computeDebrisLaunchVelocity,
   computeDestructionDelayMs,
@@ -24,7 +27,7 @@ import {
 
 export const manifest = {
   id: "building-destruction",
-  version: "2.0.0",
+  version: "3.0.0",
   requires: [
     "rapier-physics",
     "rapier-toggleable-colliders",
@@ -39,7 +42,7 @@ export const manifest = {
 
 const MAX_ACTIVE_RUBBLE = 64;
 const MAX_ACTIVE_FIRES = 48;
-const MAX_BREAKS_PER_TICK = 4;
+const MAX_BREAKS_PER_TICK = 12;
 const ENCLOSURE_TYPES = new Set(["building-wall", "building-window", "building-door"]);
 
 const BUILDING_LABELS = Object.freeze({
@@ -73,10 +76,15 @@ export async function setup(ctx) {
   const debris = new Map();
   const fires = new Map();
   const changed = new Map();
+  const fragments = new Map();
+  const dirtyBuildings = new Map();
+  const strainTimes = new Map();
+  const openings = new Map();
   const enclosureCounts = new Map();
   const savedTopology = new Map((map.navigationBuildings ?? []).map((item) => [item.id, item]));
   const legacy = legacyBuildingTopology(map);
   if (legacy && !savedTopology.has(legacy.id)) savedTopology.set(legacy.id, legacy);
+  const warehouseRamp = map.walls?.find(w => w.kind === "building-stair" && !w.buildingId);
   const originalWallList = [...(map.walls ?? [])];
 
   let serial = 0;
@@ -97,20 +105,17 @@ export async function setup(ctx) {
   }
 
   function register(collider, spec, row = null, door = null) {
-    if (!collider || !DESTRUCTION_KIND_SET.has(spec?.kind) || parts.has(collider.handle)) return;
+    if (!collider || fragments.has(collider.handle) || !DESTRUCTION_KIND_SET.has(spec?.kind) || parts.has(collider.handle)) return;
     const baseY = finite(spec.y);
     const group = String(spec.buildingId ?? door?.buildingId ?? (baseY < -2 ? "underground" : map.building?.id ?? "building"));
     if (spec.buildingName && !groupNames.has(group)) {
       groupNames.set(group, String(spec.buildingName));
     }
     const type = String(spec.kind);
-    const height = type === "building-floor" ? 0 : finite(spec.height ?? spec.rise, 2);
-    const pos = {
-      x: finite(spec.x),
-      y: baseY + height / 2,
-      z: finite(spec.z),
-    };
     const m = normalizeMaterial(spec.material ?? spec.surface ?? (type === "building-door" ? "wood" : "concrete"));
+    const shape = panelShape(spec, m);
+    const pos = shape.center;
+    const height = 2 * shape.extent.y;
     const id = `part-${++serial}`;
     const underground = baseY < -2;
     // Protect underground outer containment & ground-level slabs so players never fall into the void.
@@ -126,7 +131,7 @@ export async function setup(ctx) {
           : group === "forest-hut"
             ? "timber"
             : "interior";
-    const floorBand = floorBandForPart({ baseY, pos, type });
+    const floorBand = floorBandForPart({ baseY: spec.storeyY ?? baseY, pos, type });
     const part = {
       id,
       group,
@@ -135,6 +140,13 @@ export async function setup(ctx) {
       baseY,
       height,
       floorBand,
+      shape,
+      spec: physics.colliderInfo(collider)?.worldObject ?? spec,
+      lintel: Boolean(spec.lintel),
+      sill: Boolean(spec.sill),
+      fracturable: !protectedSupport && ["building-wall", "building-floor", "building-parapet"].includes(type),
+      grid: null, loss: 0, fragments: [],
+      area: 4 * shape.extent[shape.u] * shape.extent[shape.v],
       pos,
       collider,
       row,
@@ -160,7 +172,7 @@ export async function setup(ctx) {
     groupList.push(part);
     if (ENCLOSURE_TYPES.has(part.type)) {
       const count = enclosureCounts.get(group) ?? { total: 0, broken: 0 };
-      count.total += 1;
+      count.total += part.area;
       enclosureCounts.set(group, count);
     }
   }
@@ -175,6 +187,14 @@ export async function setup(ctx) {
   });
 
   function emitMaterialEvent(part, stage, intensity, at = part.pos, extra = {}) {
+    if (stage === "strain") {
+      // A wave can hit hundreds of adjacent units together. Preserve
+      // independent glass and debris events, coalesce only warning creaks.
+      const key = [part.group, part.floorBand, part.m, part.type, Math.round(at.x / 9), Math.round(at.z / 9)].join(":");
+      const time = clock || Date.now();
+      if (time - (strainTimes.get(key) ?? -Infinity) < 190) return;
+      strainTimes.set(key, time);
+    }
     const major = Boolean(extra.major ?? part.blastContext?.major);
     const radius = finite(extra.radius, audibilityRadiusForStage(stage, part.m, major));
     ctx.events.emit("building:material", {
@@ -185,6 +205,7 @@ export async function setup(ctx) {
       style: part.style,
       element: part.type,
       stage,
+      ...(extra.units ? { units: extra.units } : {}),
       major,
       cascaded: Boolean(part.cascaded || extra.cascaded),
       variant: (part.seed + revision) % 3,
@@ -198,9 +219,11 @@ export async function setup(ctx) {
   }
 
   function mark(part, state) {
-    if (state === "broken" && part.state !== "broken" && ENCLOSURE_TYPES.has(part.type)) {
+    if (ENCLOSURE_TYPES.has(part.type)) {
       const count = enclosureCounts.get(part.group);
-      if (count) count.broken += 1;
+      const loss = state === "broken" ? 1 : part.loss;
+      if (count) count.broken += part.area * (loss - (part.reportedLoss ?? 0));
+      part.reportedLoss = loss;
     }
     if (state === "broken" && (part.type === "building-floor" || part.type === "building-stair")) {
       hasBrokenSupport = true;
@@ -213,6 +236,7 @@ export async function setup(ctx) {
       material: part.m,
       element: part.type,
       state,
+      ...(part.grid && state !== "broken" ? { missing: part.grid.lostUnits, units: part.shape.count } : {}),
       x: Number(part.pos.x.toFixed(2)),
       y: Number(part.pos.y.toFixed(2)),
       z: Number(part.pos.z.toFixed(2)),
@@ -220,13 +244,14 @@ export async function setup(ctx) {
   }
 
   function snapFireY(pos) {
-    const startY = Math.max(finite(pos.y) + 0.35, 0.5);
+    const startY = finite(pos.y) + 0.35;
     const support = physics.raycastSupportWorld?.({ x: finite(pos.x), y: startY, z: finite(pos.z) }, { x: 0, y: -1, z: 0 }, 30);
-    if (support) return Number(Math.max(0, startY - support.distance).toFixed(2));
+    if (support) return Number((startY - support.distance).toFixed(2));
     return Number(Math.max(0, finite(pos.y) - 0.5).toFixed(2));
   }
 
   function igniteAt(pos, group, now, major, intensityOverride = null) {
+    if (ended || group === "underground") return;
     const fireY = snapFireY(pos);
     const key = `${group}:${Math.round(finite(pos.x) / 4)}:${Math.round(fireY / 3)}:${Math.round(finite(pos.z) / 4)}`;
     const targetIntensity = clamp(
@@ -274,7 +299,7 @@ export async function setup(ctx) {
   function checkStructuralCascade(group, now, major = false, blastContext = null) {
     const groupParts = partsByGroup.get(group);
     if (!groupParts?.length) return 0;
-    const unsupported = findUnsupportedUpperParts(groupParts, { major });
+    const unsupported = [...new Set([...findUnsupportedUpperParts(groupParts, { major }), ...localFailures(groupParts)])];
     if (!unsupported.length) return 0;
     let queuedCount = 0;
     for (const upper of unsupported) {
@@ -285,7 +310,8 @@ export async function setup(ctx) {
         floorBand: upper.floorBand,
         seed: upper.seed,
       });
-      if (queuePartBreak(upper, now, delay, blastContext, { cascaded: true })) {
+      const wait = upper.lintel || upper.m === "glass" ? 95 + upper.seed % 220 : delay;
+      if (queuePartBreak(upper, now, wait, blastContext, { cascaded: true })) {
         queuedCount += 1;
         if (upper.m !== "glass") {
           emitMaterialEvent(upper, "strain", major ? 0.92 : 0.72, upper.pos, { major, cascaded: true });
@@ -295,7 +321,7 @@ export async function setup(ctx) {
     return queuedCount;
   }
 
-  function updateBuildingMilestone(group, now, major = false) {
+  function updateBuildingMilestone(group, now, major = false, focus = null) {
     const groupParts = partsByGroup.get(group);
     if (!groupParts?.length) return;
     const summary = evaluateBuildingStage(groupParts);
@@ -307,24 +333,16 @@ export async function setup(ctx) {
     if (summary.stage === "breached" || summary.stage === "collapsed") {
       const style = groupParts[0]?.style ?? "interior";
       const isCollapsed = summary.stage === "collapsed";
-      // Ignite multiple perimeter fire pockets around breached/collapsed ruins so fires visibly/audibly surround the wreck.
-      const fireCount = isCollapsed ? 4 : 2;
-      const spreadRadius = isCollapsed ? 6.5 : 4.2;
-      for (let i = 0; i < fireCount; i += 1) {
-        const angle = (i * Math.PI * 2) / fireCount + ((hashString(group) % 60) * Math.PI) / 180;
-        igniteAt(
-          {
-            x: summary.center.x + Math.cos(angle) * spreadRadius,
-            y: summary.center.y,
-            z: summary.center.z + Math.sin(angle) * spreadRadius,
-          },
-          group,
-          now,
-          Boolean(major || isCollapsed),
-          isCollapsed ? 1.0 : 0.86,
-        );
-      }
+      const opening = !isCollapsed && openings.get(group)?.[0];
+      const position = opening ? {
+        x: (opening.fromPoint.x + opening.toPoint.x) / 2, y: 1,
+        z: (opening.fromPoint.z + opening.toPoint.z) / 2,
+      } : !isCollapsed && focus ? focus : summary.center;
       ctx.events.emit("building:collapse", {
+        passage: Boolean(opening),
+        burning: [...fires.values()].some(f => f.buildingId === group),
+        hasStairs: groupParts.some(p => p.type === "building-stair"),
+        hasGlass: groupParts.some(p => p.m === "glass" && p.state !== "broken"),
         buildingId: group,
         buildingName: resolveBuildingName(group),
         style,
@@ -333,13 +351,53 @@ export async function setup(ctx) {
         brokenCount: summary.broken,
         totalCount: summary.total,
         brokenRatio: summary.ratio,
-        x: summary.center.x,
-        y: summary.center.y,
-        z: summary.center.z,
+        ...position,
         radius: audibilityRadiusForStage("collapse", "stone", isCollapsed),
         now,
       });
     }
+  }
+
+  function partAtImpact(payload, origin) {
+    if (payload.colliderHandle != null) {
+      const handle = Number(payload.colliderHandle);
+      const part = fragments.get(handle) ?? parts.get(handle);
+      return part && !part.door?.open && hasMaterial(part, origin) ? part : null;
+    }
+    // Older event providers may only give a point. Require actual contact.
+    let best = null, distance = .035;
+    for (const part of parts.values()) {
+      if (part.door?.open || !hasMaterial(part, origin)) continue;
+      const d = distance3(nearestPoint(part.shape, origin), origin);
+      if (d < distance) { best = part; distance = d; }
+    }
+    return best;
+  }
+
+  function affect(part, context, now, delay, damage, at, radius = 120) {
+    if (part.protectedSupport || part.state === "broken" || part.state === "queued") return;
+    let peak;
+    if (part.fracturable) {
+      peak = damagePanel(part, context.origin, now, delay, context, damage);
+    } else {
+      peak = typeof damage === "number" ? damage : damage(at);
+      part.hp -= peak;
+      if (part.hp <= 0) queuePartBreak(part, now, delay, context);
+    }
+    if (!peak) return;
+    const direct = context.kind === "projectile";
+    if (part.state === "intact" || direct) {
+      if (part.state === "intact") mark(part, "damaged");
+      if (part.m !== "glass" && (direct || peak >= .22)) {
+        emitMaterialEvent(part, direct && part.fracturable ? "chip" : "strain",
+          clamp(peak, .2, 1), at, { major: context.major, radius });
+      }
+    }
+  }
+
+  function sameSpace(part, origin) {
+    return !part.protectedSupport && part.state !== "broken" && part.state !== "queued"
+      && (part.baseY < -2) === (origin.y < -2);
   }
 
   function applyBlastDamage(payload, { major = false, kind = "cannon" } = {}) {
@@ -365,41 +423,36 @@ export async function setup(ctx) {
       impulseDir: null,
     };
 
-    const touchedGroups = new Set();
+    const options = { blastRadius, major, chargeRatio, kind };
     for (const part of parts.values()) {
-      if (part.state === "broken" || part.state === "queued") continue;
-      const evalRes = evaluateBlastPartDamage(part, origin, {
-        blastRadius,
-        major,
-        chargeRatio,
-        kind,
+      if (!sameSpace(part, origin)) continue;
+      const at = nearestPoint(part.shape, origin);
+      const near = evaluateBlastPartDamage({ m: part.m, type: part.type, pos: at, hp: part.hp }, origin, options);
+      if (!near.hit) continue;
+      const delay = computeDestructionDelayMs({
+        distance: near.distance, blastRadius, material: part.m, major,
+        floorBand: part.floorBand, seed: part.seed,
       });
-      if (!evalRes.hit) continue;
-      touchedGroups.add(part.group);
-      part.hp -= evalRes.damage;
-      if (part.state === "intact") {
-        mark(part, "damaged");
-        if (part.m !== "glass" && (evalRes.damage >= 0.22 || major)) {
-          emitMaterialEvent(part, "strain", clamp(evalRes.damage, 0.25, 1), part.pos, { major });
-        }
+      if (near.ignite && !ended) igniteAt(at, part.group, now, major);
+      // A wave covering even the far corner can release the panel together.
+      // At the edge of a wave, sample each brick instead of its parent's centre.
+      const { center, extent } = part.shape;
+      const far = {
+        x: center.x + (origin.x > center.x ? -extent.x : extent.x),
+        y: center.y + (origin.y > center.y ? -extent.y : extent.y),
+        z: center.z + (origin.z > center.z ? -extent.z : extent.z),
+      };
+      const sample = { m: part.m, type: part.type, pos: far };
+      const strength = (p) => {
+        sample.pos = p;
+        return blastDamageAt(sample, origin, options);
+      };
+      if (part.fracturable && strength(far) >= part.maxHp) {
+        queuePartBreak(part, now, delay, blastContext);
+        emitMaterialEvent(part, "strain", clamp(near.damage, .25, 1), at, { major });
+      } else {
+        affect(part, blastContext, now, delay, strength, at, audibilityRadiusForStage("strain", part.m, major));
       }
-      if (evalRes.ignite) ignite(part, now, major);
-      if (part.hp <= 0 && !part.protectedSupport) {
-        const delayMs = computeDestructionDelayMs({
-          distance: evalRes.distance,
-          blastRadius,
-          material: part.m,
-          major,
-          cascaded: false,
-          floorBand: part.floorBand,
-          seed: part.seed,
-        });
-        queuePartBreak(part, now, delayMs, blastContext, { cascaded: false });
-      }
-    }
-
-    for (const group of touchedGroups) {
-      checkStructuralCascade(group, now, major, blastContext);
     }
   }
 
@@ -422,39 +475,23 @@ export async function setup(ctx) {
       impulseDir,
     };
 
-    const touchedGroups = new Set();
-    const directPart = Number.isFinite(Number(payload.colliderHandle))
-      ? parts.get(Number(payload.colliderHandle))
-      : null;
-    if (directPart && !directPart.protectedSupport && directPart.state !== "broken" && directPart.state !== "queued") {
-      directPart.hp = 0;
-      touchedGroups.add(directPart.group);
-      queuePartBreak(directPart, now, computeDestructionDelayMs({ directPierce: true, seed: directPart.seed }), blastContext);
-    }
-
+    const direct = partAtImpact(payload, origin);
     for (const part of parts.values()) {
-      if (part === directPart || part.state === "broken" || part.state === "queued") continue;
-      const d = distance3(part.pos, origin);
-      const localRadius = part.m === "glass" ? blastRadius * 1.45 : blastRadius * 0.72;
+      if (!sameSpace(part, origin)) continue;
+      const at = nearestPoint(part.shape, origin);
+      const d = distance3(at, origin);
+      const localRadius = part.m === "glass" ? blastRadius * 1.45 : blastRadius * .72;
       if (d > localRadius) continue;
-      const hitDamage = (part.m === "glass" ? 1.8 : 1.35) * (1 - d / (localRadius * 1.12));
-      part.hp -= hitDamage;
-      touchedGroups.add(part.group);
-      if (part.state === "intact") mark(part, "damaged");
-      if (part.hp <= 0 && !part.protectedSupport) {
-        const delayMs = computeDestructionDelayMs({
-          distance: d,
-          blastRadius: localRadius,
-          material: part.m,
-          directPierce: d <= 3.2,
-          seed: part.seed,
-        });
-        queuePartBreak(part, now, delayMs, blastContext);
-      }
-    }
-
-    for (const group of touchedGroups) {
-      checkStructuralCascade(group, now, false, blastContext);
+      const delay = computeDestructionDelayMs({
+        distance: d, blastRadius: localRadius, material: part.m,
+        directPierce: part === direct || d <= 3.2, seed: part.seed,
+      });
+      affect(part, blastContext, now, delay, p => {
+        const dist = distance3(p, origin);
+        if (dist > localRadius) return 0;
+        const power = part.m === "glass" ? 1.8 : part === direct ? 1.85 : 1.35;
+        return power * (1 - dist / (localRadius * 1.12));
+      }, at);
     }
   }
 
@@ -467,39 +504,13 @@ export async function setup(ctx) {
     const isHeavy = weaponId === "sniper" || weaponId === "marksman" || weaponId === "electro-rifle";
     const chipPower = weaponId === "sniper" ? 0.55 : isHeavy ? 0.34 : 0.18;
 
-    let closestPart = null;
-    let closestDist = 2.6;
-    for (const part of parts.values()) {
-      if (part.protectedSupport || part.state === "broken" || part.state === "queued") continue;
-      // Gunfire only shatters glass and chips wooden doors/walls/tiles (not whole concrete slabs).
-      if (part.m !== "glass" && part.m !== "wood" && part.m !== "tile" && part.type !== "building-door") continue;
-      const d = distance3(part.pos, origin);
-      if (d < closestDist) {
-        closestDist = d;
-        closestPart = part;
-      }
-    }
-    if (!closestPart) return;
-
-    const damage = closestPart.m === "glass" ? 0.45 : chipPower;
-    closestPart.hp -= damage;
-    if (closestPart.state === "intact") {
-      mark(closestPart, "damaged");
-      if (closestPart.m !== "glass") {
-        emitMaterialEvent(closestPart, "strain", clamp(damage * 1.1, 0.2, 0.55), origin, { radius: 95 });
-      }
-    }
-    if (closestPart.hp <= 0) {
-      const blastContext = {
-        origin,
-        blastRadius: 6,
-        blastPower: isHeavy ? 0.95 : 0.65,
-        major: false,
-        kind: "projectile",
-        impulseDir: null,
-      };
-      queuePartBreak(closestPart, now, 12, blastContext);
-    }
+    const part = partAtImpact(payload, origin);
+    if (!part || part.protectedSupport || part.type === "building-stair") return;
+    const context = {
+      origin, blastRadius: 6, blastPower: isHeavy ? .95 : .65,
+      major: false, kind: "projectile", impulseDir: null,
+    };
+    affect(part, context, now, 12, part.m === "glass" ? .45 : chipPower, origin, 48);
   }
 
   function applyVehicleImpact(payload = {}) {
@@ -509,10 +520,23 @@ export async function setup(ctx) {
       finite(payload.deltaSpeed) * 1.1,
       finite(payload.speedBefore) * 0.85,
     );
-    if (severity < 9.5) return;
+    if (severity < 9.5 || payload.otherEntityId || payload.otherBodyId
+      || (payload.otherKind && !ENCLOSURE_TYPES.has(payload.otherKind) && payload.otherKind !== "building-parapet")) return;
     const now = finite(payload.now, clock || Date.now());
-    const origin = { x: finite(payload.x), y: finite(payload.y) + 0.9, z: finite(payload.z) };
-    const radius = clamp(3.4 + (severity - 9.5) * 0.18, 3.4, 7.2);
+    const center = { x: finite(payload.x), y: finite(payload.y) + .55, z: finite(payload.z) };
+    const contact = payload.contactSequence == null ? null
+      : physics.contactForces(256).find(c => c.sequence === payload.contactSequence);
+    const object = contact && [contact.collider1, contact.collider2].find(c => c?.worldObject?.bodyId !== payload.vehicleId);
+    let primary = object && (fragments.get(object.handle) ?? parts.get(object.handle));
+    if (object && !primary) return;
+    if (!primary) {
+      // Without a physics record, require a point on the building. A sudden
+      // speed change near it is not evidence that the car touched the wall.
+      primary = partAtImpact(payload, center);
+      if (!primary) return;
+    }
+    const origin = nearestPoint(primary.shape, center);
+    const radius = clamp(2.1 + (severity - 9.5) * .1, 2.1, 4.2);
     const hitPower = clamp(0.65 + (severity - 9.5) * 0.08, 0.65, 2.2);
     const blastContext = {
       origin,
@@ -525,27 +549,18 @@ export async function setup(ctx) {
         : null,
     };
 
-    const touchedGroups = new Set();
     for (const part of parts.values()) {
-      if (part.protectedSupport || part.state === "broken" || part.state === "queued") continue;
-      if (part.type === "building-floor") continue;
-      const d = distance3(part.pos, origin);
-      if (d > radius) continue;
-      const mult = part.m === "glass" ? 1.8 : part.m === "wood" || part.type === "building-door" ? 1.35 : 0.72;
-      const dmg = hitPower * mult * (1 - d / (radius * 1.15));
-      if (dmg < 0.2) continue;
-      part.hp -= dmg;
-      touchedGroups.add(part.group);
-      if (part.state === "intact") {
-        mark(part, "damaged");
-        if (part.m !== "glass") emitMaterialEvent(part, "strain", clamp(dmg, 0.3, 0.85), part.pos);
-      }
-      if (part.hp <= 0) {
-        queuePartBreak(part, now, 20 + (part.seed % 90), blastContext);
-      }
-    }
-    for (const group of touchedGroups) {
-      checkStructuralCascade(group, now, false, blastContext);
+      if (!sameSpace(part, origin) || part.group !== primary.group || part.floorBand !== primary.floorBand
+        || part.door?.open || part.type === "building-floor"
+        || (part.type === "building-stair" && part !== primary)) continue;
+      const at = nearestPoint(part.shape, origin);
+      if (distance3(at, origin) > Math.min(3, radius)) continue;
+      const mult = part.m === "glass" ? 1.8 : part.m === "wood" || part.type === "building-door" ? 1.35 : .9;
+      affect(part, blastContext, now, 20 + part.seed % 90, p => {
+        const d = distance3(p, origin);
+        const damage = hitPower * mult * (1 - d / (radius * 1.15));
+        return d <= radius && damage >= .2 ? damage : 0;
+      }, at);
     }
   }
 
@@ -561,16 +576,43 @@ export async function setup(ctx) {
   ctx.events.on("projectile:impact", (payload) => applyProjectileImpact(payload));
   ctx.events.on("vehicle:impact", (payload) => applyVehicleImpact(payload));
 
+  function updateLandings(parts) {
+    const slabs = parts.filter(p => p.type === "building-floor");
+    for (const stair of parts) {
+      if (stair.type !== "building-stair" || stair.state === "broken" || !stair.row) continue;
+      const { x, z, run, rise, risesToward } = stair.row;
+      const axis = ["north", "south"].includes(risesToward) ? "z" : "x";
+      const direction = ["north", "west"].includes(risesToward) ? -1 : 1;
+      for (const end of [-1, 1]) {
+        const point = { x, z, y: stair.baseY + (end === 1 ? rise : 0) };
+        if (point.y <= .1) continue;
+        point[axis] += direction * end * (run / 2 + .45);
+        const original = slabs.filter(p => distance3(point, nearestPoint(p.shape, point)) < .03);
+        if (original.length && !original.some(p => hasMaterial(p, point))) {
+          stair.row.landingLost = true;
+        }
+      }
+    }
+  }
+
   function rebuildNav(group) {
     const topology = savedTopology.get(group);
     if (!topology) return;
-    const stairs = (partsByGroup.get(group) ?? []).filter((p) => p.state === "broken" && p.type === "building-stair");
+    const groupParts = partsByGroup.get(group) ?? [];
+    updateLandings(groupParts);
+    const stairs = groupParts.filter(p => p.type === "building-stair" && (p.state === "broken" || p.row?.landingLost));
     const destroyedStairs = new Set(stairs.filter((p) => p.stairId).map((p) => String(p.stairId)));
     const transitions = topology.transitions.filter((t) => !(
       t.kind === "stair"
       && (stairs.some((p) => !p.stairId) || destroyedStairs.has(String(t.id).replace(/:(bottom|top)$/, "")))
     ));
-    nav.registerBuilding({ ...topology, transitions });
+    const regions = topology.regions.filter(r => !(r.id === "stair" && stairs.length)
+      && !destroyedStairs.has(String(r.id).replace(/^stair:/, "")));
+    const doors = new Set(groupParts.filter(p => p.door?.destroyed).map(p => p.door.id));
+    const routes = transitions.map(t => doors.has(t.doorId) ? { ...t, kind: "passage", doorId: null } : t);
+    const gaps = breachRoutes(topology, groupParts);
+    openings.set(group, gaps);
+    nav.registerBuilding({ ...topology, regions, transitions: [...routes, ...gaps] });
   }
 
   function evictOldestRubbleIfNeeded() {
@@ -582,17 +624,17 @@ export async function setup(ctx) {
     }
   }
 
-  function spawnRubbleForPart(part, now) {
+  function spawnRubbleForPart(part, now, small = false) {
     const major = Boolean(part.blastContext?.major);
-    const chunkCount = part.m === "glass"
+    const chunkCount = small || part.m === "glass"
       ? 1
       : (major || part.cascaded || part.type === "building-floor") ? 2 : 1;
 
     for (let idx = 0; idx < chunkCount; idx += 1) {
       evictOldestRubbleIfNeeded();
-      const bodyId = `building-rubble:${part.id}:${idx}`;
+      const bodyId = `building-rubble:${part.id}:${revision}:${idx}`;
       const seed = part.seed + idx * 7919;
-      const sizeScale = part.m === "glass"
+      const sizeScale = small ? .085 : part.m === "glass"
         ? 0.08
         : part.type === "building-floor"
           ? 0.28 + (seed % 7) * 0.025
@@ -602,10 +644,18 @@ export async function setup(ctx) {
       const offsetZ = idx === 0 ? 0 : ((((seed >>> 3) % 11) - 5) * 0.14);
       const spawnPos = {
         x: part.pos.x + offsetX,
-        y: Math.max(0.35, part.pos.y + offsetY),
+        y: Math.max(part.baseY < -2 ? part.baseY + .15 : .15, part.pos.y + offsetY),
         z: part.pos.z + offsetZ,
       };
-      const mass = part.m === "glass" ? 2.5 : part.m === "wood" ? 5.5 : 11;
+      // Fragments must clear the face instead of getting pinned inside a
+      // brick-sized opening or on the edge of a newly cut floor slab.
+      if ((small || part.m === "glass") && !part.shape.horizontal) {
+        const axis = part.shape.u === "x" ? "z" : "x";
+        const side = Math.sign((part.blastContext?.origin?.[axis] ?? part.pos[axis]) - part.pos[axis]) || 1;
+        spawnPos[axis] += side * (part.shape.extent[axis] + sizeScale + .04);
+        spawnPos.y = part.pos.y;
+      }
+      const mass = small ? .65 : part.m === "glass" ? 2.5 : part.m === "wood" ? 5.5 : 11;
       const body = physics.createDynamicCuboid(bodyId, {
         ...spawnPos,
         hx: sizeScale,
@@ -634,21 +684,79 @@ export async function setup(ctx) {
         cascaded: part.cascaded,
         seed,
       });
+      if (small || part.blastContext?.kind === "projectile") {
+        for (const axis of ["x", "y", "z"]) launch.linvel[axis] *= .22;
+      }
       physics.setDynamicBodyLinearVelocity?.(bodyId, launch.linvel, true);
       physics.setDynamicBodyAngularVelocity?.(bodyId, launch.angvel, true);
 
       debris.set(bodyId, {
         id: bodyId,
-        part,
+        part: { id: part.id, pos: part.pos, group: part.group, m: part.m, style: part.style,
+          type: part.type, seed: part.seed, cascaded: part.cascaded, blastContext: part.blastContext },
         until: now + 16000,
         lastImpactAt: now,
       });
     }
   }
 
+  function clearFragments(part) {
+    for (const row of part.fragments) {
+      fragments.delete(row.collider.handle);
+      physics.removeWall(row.collider);
+      const index = map.walls.indexOf(row);
+      if (index >= 0) map.walls.splice(index, 1);
+    }
+    part.fragments.length = 0;
+  }
+
+  function noteChange(part, focus, context) {
+    const previous = dirtyBuildings.get(part.group);
+    dirtyBuildings.set(part.group, {
+      focus: previous?.structural && part.type === "building-window" ? previous.focus : focus,
+      context: previous?.context?.major ? previous.context : context,
+      structural: previous?.structural || part.type !== "building-window",
+    });
+  }
+
+  function releasePanel(part, now) {
+    const change = releaseUnits(part, now);
+    if (!change) return;
+    const { units, pos, context } = change;
+    if (part.loss === 1) {
+      part.blastContext = context;
+      part.state = "queued";
+      breakPart(part, now);
+      return;
+    }
+    clearFragments(part);
+    physics.setWallEnabled(part.collider, false);
+    if (part.row) part.row.destroyed = true;
+    if (part.type === "building-floor") hasBrokenSupport = true;
+    for (const box of remainingBoxes(part)) {
+      const spec = { ...part.spec, ...box, parentPart: part.id };
+      delete spec.thickness;
+      const collider = physics.createWall(spec);
+      const row = { ...spec, collider };
+      part.fragments.push(row);
+      fragments.set(collider.handle, part);
+      if (part.row) map.walls.push(row);
+    }
+    mark(part, part.state === "queued" ? "queued" : "damaged");
+    const small = units <= 4 && !part.shape.horizontal;
+    const source = { ...part, pos, seed: part.seed + revision, blastContext: context };
+    emitMaterialEvent(source, small ? "fragment" : "break", small ? .52 : .88, pos,
+      { units, radius: small ? 65 : audibilityRadiusForStage("break", part.m, context?.major) });
+    spawnRubbleForPart(source, now, small);
+    noteChange(part, pos, context);
+  }
+
   function breakPart(part, now) {
     if (part.state !== "queued" || part.protectedSupport) return;
     if (!physics.setWallEnabled(part.collider, false)) return;
+    clearFragments(part);
+    part.grid = null;
+    part.loss = 1;
     mark(part, "broken");
     if (part.row) part.row.destroyed = true;
     if (part.door) {
@@ -663,33 +771,31 @@ export async function setup(ctx) {
       cascaded: part.cascaded,
     });
 
-    if ((part.m === "wood" || part.type === "building-floor" || part.type === "building-wall")
-      && (part.blastContext?.major || part.blastContext?.kind === "cannon" || part.blastContext?.kind === "cannon-pierce")) {
-      ignite(part, now, Boolean(part.blastContext?.major));
-    }
-    if (part.type === "building-stair") rebuildNav(part.group);
-
+    if (!ended && part.blastContext?.kind === "cannon-pierce" && !part.cascaded) ignite(part, now, false);
     spawnRubbleForPart(part, now);
-
-    // Re-check structural support as lower walls finish breaking so delayed cascades stay accurate.
-    if (!part.cascaded && ENCLOSURE_TYPES.has(part.type)) {
-      checkStructuralCascade(part.group, now, Boolean(part.blastContext?.major), part.blastContext);
-    }
-    updateBuildingMilestone(part.group, now, Boolean(part.blastContext?.major));
+    noteChange(part, part.pos, part.blastContext);
   }
 
   function reset() {
     physics.beginBatch?.();
     try {
       for (const part of parts.values()) {
-        if (part.state === "broken") {
+        clearFragments(part);
+        if (part.state === "broken" || part.loss > 0) {
           physics.setWallEnabled(part.collider, part.door ? !part.doorWasOpen : true);
         }
-        if (part.row) delete part.row.destroyed;
+        if (part.row) {
+          delete part.row.destroyed;
+          delete part.row.landingLost;
+        }
         if (part.door && part.door.destroyed) {
+          part.door.lastToggleAt = -Infinity;
           delete part.door.destroyed;
           part.door.open = part.doorWasOpen;
         }
+        part.grid = null;
+        part.loss = 0;
+        part.reportedLoss = 0;
         part.hp = part.maxHp;
         part.state = "intact";
         part.due = 0;
@@ -701,6 +807,9 @@ export async function setup(ctx) {
       physics.endBatch?.();
     }
     for (const t of savedTopology.values()) nav.registerBuilding(t);
+    dirtyBuildings.clear();
+    strainTimes.clear();
+    openings.clear();
     debris.clear();
     fires.clear();
     changed.clear();
@@ -725,31 +834,49 @@ export async function setup(ctx) {
     // (e.g. player launched a 4m nuke inside a building) so collapse audio & physics play out cleanly.
     const due = [];
     for (const part of parts.values()) {
-      if (part.state === "queued" && part.due <= now) {
-        due.push(part);
-      }
+      const full = part.state === "queued" ? part.due : Infinity;
+      const partial = part.grid?.next ?? Infinity;
+      const time = Math.min(full, partial);
+      if (time <= now) due.push({ part, time, full: full <= now });
     }
     if (due.length) {
-      due.sort((a, b) => a.due - b.due);
-      const batch = due.slice(0, MAX_BREAKS_PER_TICK);
+      due.sort((a, b) => a.time - b.time);
       physics.beginBatch?.();
       try {
-        for (const part of batch) breakPart(part, now);
+        for (const { part, full } of due.slice(0, MAX_BREAKS_PER_TICK)) {
+          if (full) breakPart(part, now);
+          else releasePanel(part, now);
+        }
       } finally {
         physics.endBatch?.();
       }
+      for (const [group, { focus, context, structural }] of dirtyBuildings) {
+        if (structural) {
+          checkStructuralCascade(group, now, Boolean(context?.major), context);
+          rebuildNav(group);
+        }
+        updateBuildingMilestone(group, now, Boolean(context?.major), focus);
+      }
+      dirtyBuildings.clear();
     }
 
     const result = originalStep(dt, now);
 
     const contacts = physics.contactForces?.(128) ?? [];
     for (const contact of contacts) {
-      if (contact.sequence <= contactCursor) continue;
-      for (const obj of [contact.collider1?.worldObject, contact.collider2?.worldObject]) {
+      if (contact.sequence <= contactCursor || contact.classification?.kind === "support-load") continue;
+      for (const [hit, other] of [[contact.collider1, contact.collider2], [contact.collider2, contact.collider1]]) {
+        const obj = hit?.worldObject;
         const entry = debris.get(obj?.bodyId);
-        if (!entry || now - entry.lastImpactAt < 190 || finite(contact.maxForceMagnitude) < 16) continue;
+        if (!entry || finite(contact.maxForceMagnitude) < 16) continue;
+        const pane = parts.get(other?.handle);
+        if (!ended && pane?.type === "building-window" && entry.part.m !== "glass"
+          && contact.maxForceMagnitude >= 85 && pane.state !== "broken") {
+          queuePartBreak(pane, now, 25, { kind: "rubble", origin: pane.pos, blastPower: .35 });
+        }
+        if (now - entry.lastImpactAt < 190) continue;
         const state = physics.dynamicBodyState(entry.id);
-        if (state) {
+        if (state && !state.sleeping && Math.hypot(state.linvel.x, state.linvel.y, state.linvel.z) > .3) {
           emitMaterialEvent(
             entry.part,
             "debris",
@@ -771,6 +898,7 @@ export async function setup(ctx) {
     }
     for (const [id, fire] of fires) {
       if (now >= fire.until) fires.delete(id);
+      else if (due.length) fire.y = Math.min(fire.y, snapFireY(fire));
     }
     if (now - lastHeatAt >= 1500 && fires.size) {
       lastHeatAt = now;
@@ -790,7 +918,10 @@ export async function setup(ctx) {
   factory.createBuilding = (spec) => {
     const result = originalCreate(spec);
     if (result?.id && result?.name) groupNames.set(result.id, result.name);
-    if (result?.navigation) savedTopology.set(result.id, result.navigation);
+    if (result?.navigation) {
+      savedTopology.set(result.id, result.navigation);
+      nav.registerBuilding(result.navigation);
+    }
     for (const w of map.walls ?? []) register(w.collider, w, w);
     for (const d of map.doors ?? []) {
       register(d.collider, { ...physics.colliderInfo(d.collider)?.worldObject, ...d, kind: "building-door" }, null, d);
@@ -827,7 +958,7 @@ export async function setup(ctx) {
         id: group,
         name: resolveBuildingName(group),
         style: groupParts[0]?.style ?? "interior",
-        stage: groupStage.get(group) ?? evalSummary.stage,
+        stage: evalSummary.stage,
         broken: evalSummary.broken,
         total: evalSummary.total,
         ratio: evalSummary.ratio,
@@ -855,15 +986,24 @@ export async function setup(ctx) {
       if (!id || !profile) return profile;
       const enclosure = enclosureCounts.get(id);
       if (!enclosure?.total) return profile;
-      const fraction = enclosure.broken / enclosure.total;
-      return { ...profile, reverbMix: (Number(profile.reverbMix) || 0) * (1 - fraction * 0.92) };
+      const fraction = clamp(enclosure.broken / enclosure.total, 0, 1);
+      const zone = profile.zone === "warehouse-stairs" && warehouseRamp?.destroyed
+        ? (finite(position?.y) > 1.6 ? "warehouse-upper" : "warehouse-ground") : profile.zone;
+      const warehouseMix = { "warehouse-ground": .46, "warehouse-upper": .58, "warehouse-stairs": .52 };
+      const mix = Number(profile.reverbMix) || warehouseMix[zone] || 0;
+      return { ...profile, zone, reverbMix: mix * (1 - fraction * 0.92) };
     };
   }
+
+  const zoneAt = map.acousticZoneAt?.bind(map);
+  if (zoneAt) map.acousticZoneAt = position => warehouseRamp?.destroyed && zoneAt(position) === "warehouse-stairs"
+    ? map.acousticProfileAt(position).zone : zoneAt(position);
 
   const baseLocationAt = map.locationAt?.bind(map);
   if (baseLocationAt) {
     map.locationAt = (position) => {
-      const base = baseLocationAt(position);
+      let base = baseLocationAt(position);
+      if (warehouseRamp?.destroyed && base === "Склад, лестница") base = "Склад, первый этаж";
       const id = buildingIdAt(position);
       if (!id) return base;
       const stage = groupStage.get(id);
@@ -884,9 +1024,8 @@ export async function setup(ctx) {
       const id = buildingIdAt(position);
       if (!id) return base;
       const stage = groupStage.get(id);
-      if (stage === "collapsed" || (stage === "breached" && base !== "metal")) {
-        return "stone";
-      }
+      if (stage === "collapsed") return "stone";
+      if (id === "warehouse" && warehouseRamp?.destroyed && base === "metal") return "concrete";
       return base;
     };
   }
@@ -896,7 +1035,7 @@ export async function setup(ctx) {
     map.heightAt = (position) => {
       const base = baseHeight(position);
       if (!hasBrokenSupport) return base;
-      const y = Math.max(finite(position?.y), finite(base)) + 0.12;
+      const y = Math.max(finite(position?.y ?? position?.currentY, base), finite(base)) + 0.12;
       const support = physics.raycastSupportWorld({ x: finite(position?.x), y, z: finite(position?.z) }, { x: 0, y: -1, z: 0 }, 50);
       return support ? y - support.distance : base;
     };
@@ -954,12 +1093,13 @@ export async function setup(ctx) {
 
   ctx.services.provide("building-destruction", {
     buildingStates: buildingStatesList,
-    stageOf: (group) => groupStage.get(String(group)) ?? "intact",
+    stageOf: (group) => evaluateBuildingStage(partsByGroup.get(String(group)) ?? []).stage,
     summary: () => ({
       parts: parts.size,
       changed: changed.size,
       broken: [...parts.values()].filter((p) => p.state === "broken").length,
-      queued: [...parts.values()].filter((p) => p.state === "queued").length,
+      queued: [...parts.values()].filter((p) => p.state === "queued" || Number.isFinite(p.grid?.next)).length,
+      fragments: fragments.size,
       fires: fires.size,
       debris: debris.size,
       buildings: Object.fromEntries(

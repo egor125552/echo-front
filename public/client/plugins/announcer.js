@@ -594,11 +594,12 @@ export async function setup(ctx) {
           announcedBuildingStage.set(buildingId, payload.stage);
           const label = payload.buildingName || "Здание";
           const dir = lastSelf ? zoneDirectionLabel(lastSelf, payload) : null;
-          const dirSuffix = dir && dist > 14 ? ` (${dir}, ${Math.round(dist)} м)` : "";
+          const dirSuffix = dir && dist >= 1 ? `, ${dir}, ${Math.round(dist)} м` : "";
           if (isFull) {
-            announce(`Обрушение! ${label} полностью рухнуло${dirSuffix}!`, { interrupt: false, repeat: true });
+            announce(`Обрушение. ${label}${dirSuffix}.`, { interrupt: false, repeat: true });
           } else {
-            announce(`Пробиты стены: ${label}${dirSuffix}.`, { interrupt: false, repeat: true });
+            const change = payload.passage ? "В стене появился проход" : "Повреждены стены";
+            announce(`${label}. ${change}${dirSuffix}.`, { interrupt: false, repeat: true });
           }
         }
       }

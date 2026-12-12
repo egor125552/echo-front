@@ -75,6 +75,8 @@ const STAGE_SPATIAL_PROFILES = Object.freeze({
   break: { radius: 520, referenceDistance: 60, rolloffFactor: 0.048, airAbsorptionMinHz: 1500 },
   glass: { radius: 360, referenceDistance: 46, rolloffFactor: 0.062, airAbsorptionMinHz: 2600 },
   strain: { radius: 340, referenceDistance: 34, rolloffFactor: 0.082, airAbsorptionMinHz: 1800 },
+  chip: { radius: 48, referenceDistance: 3, rolloffFactor: .42, airAbsorptionMinHz: 2200 },
+  fragment: { radius: 65, referenceDistance: 5, rolloffFactor: .35, airAbsorptionMinHz: 1900 },
   debris: { radius: 280, referenceDistance: 26, rolloffFactor: 0.10, airAbsorptionMinHz: 2200 },
   fire: { radius: 210, referenceDistance: 22, rolloffFactor: 0.085, airAbsorptionMinHz: 2800 },
 });
@@ -331,14 +333,17 @@ export async function setup(ctx) {
         if (!extra.loop && nowMs() - requestedAt > COLD_CACHE_MAX_WAIT_MS) return;
         if (!extra.loop && voices.size >= MAX_ACTIVE_VOICES) return;
         const handle = playBuffer(decoded, p, g, profileKey, extra);
-        if (handle && typeof onAsyncHandle === "function") onAsyncHandle(handle);
+        if (typeof onAsyncHandle === "function") onAsyncHandle(handle);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (extra.loop && token === generation) onAsyncHandle?.(null);
+      });
     return null;
   }
 
   function one(k, p, g, profileKey = "break", extra = {}) {
-    if (voices.size >= MAX_ACTIVE_VOICES) return null;
+    const priority = profileKey === "collapse" || profileKey === "glass";
+    if (voices.size >= MAX_ACTIVE_VOICES - (priority ? 0 : 14)) return null;
     return play(k, p, g, profileKey, extra);
   }
 
@@ -452,8 +457,22 @@ export async function setup(ctx) {
     // Include 5m spatial cell in bucket key so opposite walls of a building crash distinctly in stereo!
     const cellX = Math.round((Number(p.x) || 0) / 5);
     const cellZ = Math.round((Number(p.z) || 0) / 5);
-    const bucketKey = `${p.buildingId ?? "b"}:${cellX}:${cellZ}:${p.element ?? "part"}:${material}:${stage}`;
+    const level = Math.floor((Number(p.y) || 0) / 3.2);
+    const bucketKey = `${level}:${p.buildingId ?? "b"}:${cellX}:${cellZ}:${p.element ?? "part"}:${material}:${stage}`;
 
+    if (stage === "chip" || stage === "fragment") {
+      const loose = stage === "fragment";
+      if (voices.size >= 40 || !allowBucket(bucketKey, loose ? 45 : 65)) return;
+      const rate = 1.03 + (n % 7) * .035;
+      const gain = loose ? .68 : .24 + intensity * .23;
+      const detail = a.detail ?? a.hit;
+      one(select(loose ? a.hit : detail, n), p, gain, stage, { playbackRate: rate });
+      if (loose) {
+        const scatter = material === "stone" ? elementAssets.wall.detail : a.fall;
+        schedule(65 + n % 65, () => one(select(scatter, n + 2), p, gain * .74, stage, { playbackRate: rate }));
+      }
+      return;
+    }
     if (stage === "strain") {
       if (voices.size >= 44) return;
       if (!allowBucket(bucketKey, 200)) return;
@@ -478,7 +497,7 @@ export async function setup(ctx) {
     const isGlass = material === "glass" || p.element === "building-window";
     const isCollapse = stage === "collapse";
     const cooldownMs = isCollapse ? 130 : isGlass ? 95 : 115;
-    if (!allowBucket(bucketKey, cooldownMs)) return;
+    if (!allowBucket(isGlass ? p.id ?? bucketKey : bucketKey, cooldownMs)) return;
 
     const profileKey = isCollapse ? "collapse" : isGlass ? "glass" : "break";
     const majorBoost = p.major || isCollapse ? 1.2 : 1.05;
@@ -507,7 +526,7 @@ export async function setup(ctx) {
     if (p.element === "building-stair") {
       schedule(190, () => one(select(assets.metal.fall, n + 1), p, baseGain * 0.88, profileKey, { playbackRate: rate }));
     }
-    if (industrial && material !== "metal") {
+    if (industrial && material !== "metal" && !isGlass) {
       schedule(195, () => one(select(assets.metal.fall, n + 2), p, baseGain * 0.78, profileKey, { playbackRate: rate * 0.95 }));
     }
     if (timber && material !== "wood" && !isGlass) {
@@ -544,13 +563,21 @@ export async function setup(ctx) {
       radius: Math.max(680, Number(p.radius) || 680),
       occlusion: limit(p.occlusion ?? 0.06, 0, 0.22),
     };
+    // New servers report actual local breaches. Do not play a synthetic
+    // building-wide collapse (roof, windows and fire) for an opening.
+    if (!full && p.burning != null) {
+      one(select(elementAssets.wall.rubble, n), p, .98, "break", { playbackRate: .92 });
+      schedule(320, () => one(select(dust, n + 1), p, .74, "debris"));
+      schedule(720, () => one(select(elementAssets.wall.detail, n + 2), p, .61, "debris"));
+      return;
+    }
     const leadGain = full ? 1.85 : 1.48;
 
     // --- ACT 1 (0ms – 550ms): Primary structural snap, blowout & torsion ---
     one(select(elementAssets.wall.heavy, n), pos, leadGain, "collapse", { playbackRate: full ? 0.86 : 0.92 });
     schedule(90, () => {
       one(select(assets.stone.hit, n + 1), offsetPos(pos, baseAngle + 0.9, 4.5, 0.5), leadGain * 0.92, "collapse", { playbackRate: 0.90 });
-      one(select(elementAssets.window.frame, n), offsetPos(pos, baseAngle - 1.1, 5.0, 1.0), leadGain * 0.68, "glass", { playbackRate: 0.98 });
+      if (p.hasGlass !== false) one(select(elementAssets.window.frame, n), offsetPos(pos, baseAngle - 1.1, 5.0, 1.0), leadGain * 0.68, "glass", { playbackRate: 0.98 });
     });
     schedule(260, () => {
       if (industrial) {
@@ -572,7 +599,7 @@ export async function setup(ctx) {
     });
     schedule(1050, () => {
       one(select(elementAssets.roof.fall, n + 2), offsetPos(pos, baseAngle + 1.3, 4.0, 3.2), leadGain * 0.90, "collapse", { playbackRate: 0.92 });
-      one(select(assets.glass.fall, n + 3), offsetPos(pos, baseAngle - 1.4, 5.5, 1.5), leadGain * 0.82, "glass", { playbackRate: 0.96 });
+      if (p.hasGlass !== false) one(select(assets.glass.fall, n + 3), offsetPos(pos, baseAngle - 1.4, 5.5, 1.5), leadGain * 0.82, "glass", { playbackRate: 0.96 });
       if (industrial) {
         one(select(elementAssets.chain, n + 3), offsetPos(pos, baseAngle + 2.4, 4.2, 2.0), leadGain * 0.72, "break", { playbackRate: 0.96 });
       }
@@ -586,7 +613,7 @@ export async function setup(ctx) {
         one(select(elementAssets.wall.rubble, n + 3), offsetPos(pos, baseAngle - 2.2, 4.4, 0.4), leadGain * 0.78, "collapse", { playbackRate: 0.96 });
       });
       schedule(3350, () => {
-        one(select(firePops, n), offsetPos(pos, baseAngle + 1.2, 4.2, 0.4), leadGain * 0.88, "fire", { playbackRate: 0.96 });
+        if (p.burning !== false) one(select(firePops, n), offsetPos(pos, baseAngle + 1.2, 4.2, 0.4), leadGain * 0.88, "fire", { playbackRate: 0.96 });
         one(select(elementAssets.wall.detail, n + 4), offsetPos(pos, baseAngle - 1.0, 3.8, 0.5), leadGain * 0.72, "debris", { playbackRate: 1.0 });
       });
       schedule(4650, () => {
@@ -604,9 +631,9 @@ export async function setup(ctx) {
     schedule(2650, () => {
       one(select(elementAssets.roof.break, n + 1), offsetPos(pos, baseAngle + 1.7, 4.2, 4.0), leadGain * 0.96, "collapse", { playbackRate: 0.89 });
       one(select(assets.tile.fall, n + 2), offsetPos(pos, baseAngle - 1.5, 5.2, 3.2), leadGain * 0.86, "collapse", { playbackRate: 0.92 });
-      one(select(elementAssets.stair.hit, n + 1), offsetPos(pos, baseAngle + 3.1, 3.5, 1.6), leadGain * 0.82, "collapse", { playbackRate: 0.93 });
+      if (p.hasStairs !== false) one(select(elementAssets.stair.hit, n + 1), offsetPos(pos, baseAngle + 3.1, 3.5, 1.6), leadGain * 0.82, "collapse", { playbackRate: 0.93 });
       schedule(180, () => {
-        one(select(elementAssets.stair.rattle, n + 2), offsetPos(pos, baseAngle + 3.1, 3.5, 1.2), leadGain * 0.84, "break", { playbackRate: 0.95 });
+        if (p.hasStairs !== false) one(select(elementAssets.stair.rattle, n + 2), offsetPos(pos, baseAngle + 3.1, 3.5, 1.2), leadGain * 0.84, "break", { playbackRate: 0.95 });
       });
     });
     schedule(3650, () => {
@@ -624,13 +651,13 @@ export async function setup(ctx) {
     schedule(5150, () => {
       one(select(elementAssets.wall.heavy, n + 4), offsetPos(pos, baseAngle - 1.9, 6.2, 0.6), leadGain * 0.84, "collapse", { playbackRate: 0.87 });
       one(select(elementAssets.wall.rubble, n + 4), offsetPos(pos, baseAngle + 2.2, 5.0, 0.4), leadGain * 0.88, "collapse", { playbackRate: 0.90 });
-      one(select(assets.glass.fall, n + 5), offsetPos(pos, baseAngle + 0.6, 6.0, 1.2), leadGain * 0.74, "glass", { playbackRate: 0.94 });
+      if (p.hasGlass !== false) one(select(assets.glass.fall, n + 5), offsetPos(pos, baseAngle + 0.6, 6.0, 1.2), leadGain * 0.74, "glass", { playbackRate: 0.94 });
     });
     schedule(6250, () => {
       // Flames burst out across the collapsed perimeter!
-      one(select(firePops, n), offsetPos(pos, baseAngle + 0.8, 5.2, 0.6), leadGain * 0.98, "fire", { playbackRate: 0.95 });
+      if (p.burning !== false) one(select(firePops, n), offsetPos(pos, baseAngle + 0.8, 5.2, 0.6), leadGain * 0.98, "fire", { playbackRate: 0.95 });
       schedule(320, () => {
-        one(select(firePops, n + 1), offsetPos(pos, baseAngle - 2.1, 5.6, 0.6), leadGain * 0.92, "fire", { playbackRate: 1.02 });
+        if (p.burning !== false) one(select(firePops, n + 1), offsetPos(pos, baseAngle - 2.1, 5.6, 0.6), leadGain * 0.92, "fire", { playbackRate: 1.02 });
       });
       one(select(assets.metal.strain, n + 3), offsetPos(pos, baseAngle + 2.5, 4.5, 1.0), leadGain * 0.72, "strain", { playbackRate: 0.86 });
     });
@@ -646,12 +673,12 @@ export async function setup(ctx) {
       one(select(assets.stone.detail, n + 2), offsetPos(pos, baseAngle - 1.7, 4.8, 0.4), leadGain * 0.74, "debris", { playbackRate: 1.0 });
     });
     schedule(9550, () => {
-      one(select(assets.glass.detail, n + 1), offsetPos(pos, baseAngle + 2.7, 5.2, 0.6), leadGain * 0.68, "debris", { playbackRate: 1.02 });
+      if (p.hasGlass !== false) one(select(assets.glass.detail, n + 1), offsetPos(pos, baseAngle + 2.7, 5.2, 0.6), leadGain * 0.68, "debris", { playbackRate: 1.02 });
       one(select(industrial ? assets.metal.detail : assets.wood.detail, n + 2), offsetPos(pos, baseAngle - 2.5, 4.5, 0.5), leadGain * 0.72, "debris", { playbackRate: 0.97 });
       one(select(elementAssets.floor.creak, n + 4), offsetPos(pos, baseAngle + 0.3, 4.0, 0.8), leadGain * 0.68, "strain", { playbackRate: 0.90 });
     });
     schedule(10550, () => {
-      one(select(firePops, n + 2), offsetPos(pos, baseAngle - 0.9, 5.0, 0.5), leadGain * 0.86, "fire", { playbackRate: 0.94 });
+      if (p.burning !== false) one(select(firePops, n + 2), offsetPos(pos, baseAngle - 0.9, 5.0, 0.5), leadGain * 0.86, "fire", { playbackRate: 0.94 });
       one(select(dust, n + 5), offsetPos(pos, baseAngle + 2.0, 4.0, 0.4), leadGain * 0.74, "collapse", { playbackRate: 0.88 });
     });
   }
@@ -732,6 +759,7 @@ export async function setup(ctx) {
             },
             (asyncHandle) => {
               g.starting[i] = false;
+              if (!asyncHandle) return;
               if (!fires.has(fireId) || fires.get(fireId) !== g) {
                 try {
                   asyncHandle.fadeOut?.(0.15);
@@ -742,6 +770,7 @@ export async function setup(ctx) {
               g.handles[i] = asyncHandle;
             },
           );
+          if (!handle && cache.has(k)) g.starting[i] = false;
           if (handle) {
             g.handles[i] = handle;
             g.starting[i] = false;
@@ -877,14 +906,16 @@ export async function setup(ctx) {
     fires.clear();
     for (const h of voices) {
       try {
-        h.stop?.();
+        if (h.stop) h.stop();
+        else h.source?.stop?.();
       } catch {}
     }
     voices.clear();
   }
 
   ctx.events.on("game:event", (packet) => {
-    if (packet?.event === "building:material") onMaterialEvent(packet.payload ?? {});
+    if (packet?.event === "battle-royale:started") reset();
+    else if (packet?.event === "building:material") onMaterialEvent(packet.payload ?? {});
     else if (packet?.event === "building:collapse") onBuildingCollapse(packet.payload ?? {});
   });
   ctx.events.on("game:snapshot", (s) => {

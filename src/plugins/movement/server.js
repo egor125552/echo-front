@@ -100,7 +100,7 @@ function stairEdgeAssist(position, attempted, walls = []) {
   if (movementDistance < 0.001 || !position) return attempted;
 
   for (const stair of walls) {
-    if (String(stair?.kind ?? "") !== "building-stair") continue;
+    if (stair?.destroyed || stair?.landingLost || String(stair?.kind ?? "") !== "building-stair") continue;
 
     const run = Math.max(0.01, Math.abs(finite(stair.run)));
     const width = Math.max(0.01, Math.abs(finite(stair.width)));

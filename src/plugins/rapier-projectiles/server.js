@@ -518,6 +518,7 @@ export async function setup(ctx) {
     }
 
     ctx.events.emit("projectile:impact", {
+      colliderHandle: otherHandle,
       projectileId: slot.projectileId,
       shooterId: slot.shooterId,
       targetId,
