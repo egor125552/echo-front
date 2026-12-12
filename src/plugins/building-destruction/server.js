@@ -338,7 +338,17 @@ export async function setup(ctx) {
         x: (opening.fromPoint.x + opening.toPoint.x) / 2, y: 1,
         z: (opening.fromPoint.z + opening.toPoint.z) / 2,
       } : !isCollapsed && focus ? focus : summary.center;
+      // Send once per collapse. Keep basement elevations and the real footprint.
+      const bounds = {};
+      if (isCollapsed) {
+        for (const axis of ["x", "y", "z"]) {
+          const low = Math.min(...groupParts.map(({ shape }) => shape.center[axis] - shape.extent[axis]));
+          const high = Math.max(...groupParts.map(({ shape }) => shape.center[axis] + shape.extent[axis]));
+          if (Number.isFinite(low) && Number.isFinite(high)) bounds[axis] = [low, high];
+        }
+      }
       ctx.events.emit("building:collapse", {
+        ...(isCollapsed ? { bounds, origin: focus ? { x: focus.x, z: focus.z } : null } : {}),
         passage: Boolean(opening),
         burning: [...fires.values()].some(f => f.buildingId === group),
         hasStairs: groupParts.some(p => p.type === "building-stair"),
@@ -1066,7 +1076,7 @@ export async function setup(ctx) {
   api.eventsForPlayer = (id, packets = []) => {
     const base = originalEvents(id, packets);
     const seen = new Set(base);
-    const listener = ctx.components.get(id, "Transform");
+    const listener = ctx.components.get(api.listenerIdFor?.(id) ?? id, "Transform");
     const extras = [];
     for (const packet of packets) {
       if (seen.has(packet)) continue;

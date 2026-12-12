@@ -48,6 +48,7 @@ export const manifest = {
     "battle-royale-crate-physics",
     "battle-royale-tutorial",
     "target-assist",
+    "bot-perception",
   ],
   capabilities: [
     "services.consume",
@@ -1057,6 +1058,7 @@ export async function setup(ctx) {
           ctx.events.emit("sound:spatial", {
             entityId: ball.ownerId,
             key: "cannon.pierce",
+            pairedImpact: true,
             x: hx,
             y: hy,
             z: hz,
@@ -1109,6 +1111,7 @@ export async function setup(ctx) {
           ctx.events.emit("sound:spatial", {
             entityId: ball.ownerId,
             key: "cannon.pierce",
+            pairedImpact: true,
             x: hx,
             y: hy,
             z: hz,
@@ -2750,6 +2753,16 @@ export async function setup(ctx) {
     }
   }
 
+  // Special actions share the same visibility rules as ordinary bot decisions.
+  // Never fall back to the full match roster when the perception plugin is off.
+  function visibleRivals(botId, range, now) {
+    if (!ctx.services.has("bot-perception")) return [];
+    const perception = ctx.services.get("bot-perception");
+    return perception.visibleEnemies(botId, range, { now, limit: 12 })
+      .filter(({ entityId, distance }) => distance <= range && !injury?.isDowned?.(entityId)
+        && !ctx.components.get(entityId, "Parachute")?.airborne);
+  }
+
   function runRivalLateGameStep(now = Date.now(), { forceDirector = false } = {}) {
     const allEntities = entities.all();
     const aliveEntities = allEntities.filter((e) => e?.alive);
@@ -2892,19 +2905,14 @@ export async function setup(ctx) {
 
       // 5e. Rival Electro-Lukashenko Boss combat tactics: switch modes + Electro Super-Jump Meteor Slam!
       if (bot.electroLukashenko && !electroJumpStates.has(bot.id) && now - (botBossActionCooldowns.get(bot.id) ?? 0) >= 2200) {
-        const botTeam = Number(teams.teamOf(bot.id)) || 0;
         let nearestHostile = null;
         let nearestDist = Infinity;
         let closeCluster = 0;
-        for (const cand of aliveEntities) {
-          if (cand.id === bot.id) continue;
-          if (botTeam > 0 && Number(teams.teamOf(cand.id)) === botTeam) continue;
-          const cPos = ctx.components.get(cand.id, "Transform");
-          if (!cPos) continue;
+        for (const { transform: cPos } of visibleRivals(bot.id, 34, now)) {
           const d = distance3(pos, cPos);
           if (d < nearestDist) {
             nearestDist = d;
-            nearestHostile = { entity: cand, pos: cPos, dist: d };
+            nearestHostile = { pos: cPos };
           }
           if (d <= 24) closeCluster += 1;
         }
@@ -2932,26 +2940,21 @@ export async function setup(ctx) {
         && nukeCountOf(bot.id) > 0
         && (forceDirector || now - lastRivalNukeAt >= 32_000)
       ) {
-        const botTeam = Number(teams.teamOf(bot.id)) || 0;
-        const minSafeDist = MINI_NUKE_CONFIG.blastRadius + 20; // 205m -> safely outside 185m blast!
-        const maxStrikeDist = 340;
-        let nukeTarget = null;
-        let bestDist = Infinity;
-        for (const cand of aliveEntities) {
-          if (cand.id === bot.id) continue;
-          if (botTeam > 0 && Number(teams.teamOf(cand.id)) === botTeam) continue;
-          const cPos = ctx.components.get(cand.id, "Transform");
-          if (!cPos || finite(cPos.y) <= -6 || finite(cPos.y) > 25) continue;
-          const d = distance2(pos, cPos);
-          if (d >= minSafeDist && d <= maxStrikeDist && d < bestDist) {
-            bestDist = d;
-            nukeTarget = cPos;
-          }
-        }
-        if (nukeTarget) {
-          lastRivalNukeAt = now;
-          pos.angle = Math.atan2(finite(nukeTarget.x) - finite(pos.x), -(finite(nukeTarget.z) - finite(pos.z)));
-          handleNukeAction(bot.id, "nuke-launch", bestDist, now);
+        // Use the same distance choices the player has. Do not copy a
+        // remote character's exact location or track them through structures.
+        const presets = MINI_NUKE_CONFIG.distances.filter(d => d.meters > MINI_NUKE_CONFIG.blastRadius);
+        const range = Math.max(...presets.map(d => d.meters));
+        const target = visibleRivals(bot.id, range, now)
+          .filter(({ distance, transform }) => distance >= MINI_NUKE_CONFIG.blastRadius + 20
+            && finite(transform.y) > -6 && finite(transform.y) <= 25)
+          .sort((a, b) => a.distance - b.distance)[0];
+        if (target) {
+          const preset = presets.reduce((a, b) =>
+            Math.abs(a.meters - target.distance) <= Math.abs(b.meters - target.distance) ? a : b);
+          const previousAngle = pos.angle;
+          pos.angle = Math.atan2(target.transform.x - pos.x, pos.z - target.transform.z);
+          if (handleNukeAction(bot.id, "nuke-launch", preset.meters, now)) lastRivalNukeAt = now;
+          else pos.angle = previousAngle;
         }
       }
 

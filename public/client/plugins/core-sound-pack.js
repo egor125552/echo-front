@@ -204,7 +204,18 @@ export async function setup(ctx) {
   let cannonPierceBuffer = null;
   const cannonballLoops = new Map();
   let cannonChargeNodes = null;
-  let lastCannonImpactAudioAt = -Infinity;
+  const lastImpacts = new Map();
+  let sceneRevision = 0;
+  function resetImpacts() {
+    sceneRevision++;
+    lastImpacts.clear();
+    heavySounds.reset();
+    audio.stopChannel?.("blast");
+  }
+  ctx.events.on("network:disconnected", resetImpacts);
+  ctx.events.on("game:event", packet => {
+    if (packet.event === "battle-royale:started") resetImpacts();
+  });
   const lastHumanThreatPingAt = new Map();
   const lastHumanPresenceAt = new Map();
 
@@ -323,7 +334,8 @@ export async function setup(ctx) {
         * (0.82 + 0.18 * Math.sin(2 * Math.PI * 5.2 * t)) * 4.2;
 
       const tailFade = t > duration - 0.18 ? Math.max(0, (duration - t) / 0.18) : 1;
-      const sample = (sub + attackCrack + blastBody + rollingThunder) * tailFade;
+      const knock = Math.sin(phaseSub * 3) * subEnv * Math.exp(-t * 6) * .45;
+      const sample = (sub + knock + attackCrack + blastBody + rollingThunder) * tailFade;
       data[i] = Math.tanh(sample * 1.35) * 0.92;
     }
     return buffer;
@@ -442,7 +454,8 @@ export async function setup(ctx) {
         * (0.78 + 0.22 * Math.sin(2 * Math.PI * 2.8 * t)) * 6.4;
 
       const tailFade = t > duration - 0.35 ? Math.max(0, (duration - t) / 0.35) : 1;
-      const sample = (sub + sub2 + flashCrack + pressureWall + thunderTail) * tailFade;
+      const knock = Math.sin(phaseSub2 * 2) * subEnv * Math.exp(-t * 4) * .38;
+      const sample = (sub + sub2 + knock + flashCrack + pressureWall + thunderTail) * tailFade;
       data[i] = Math.tanh(sample * 1.25) * 0.88;
     }
     return buffer;
@@ -455,25 +468,29 @@ export async function setup(ctx) {
       y: Number(payload.y) || 0,
       z: Number(payload.z) || 0,
     };
-    const dist = Math.hypot(pos.x - selfState.x, pos.y - selfState.y, pos.z - selfState.z);
+    const dist = audio.distanceTo?.(pos) ?? Math.hypot(pos.x - selfState.x, pos.y - selfState.y, pos.z - selfState.z);
     // Subtle speed-of-sound delay on the distant seismic arrival so faraway nukes feel massive and physical
     const arrivalDelayMs = dist > 55 ? Math.min(550, Math.round((dist - 55) * 1.25)) : 0;
+    const revision = sceneRevision;
     const fireWave = () => {
+      if (revision !== sceneRevision) return;
       try {
         nukeShockwaveBuffer ??= createNukeShockwaveBuffer(audio.context);
         const playedRecorded = heavySounds.play("nuke", pos, {
+          channel: "blast",
           radius: 1650,
           gain: 1.04,
           referenceDistance: 128,
-          rolloffFactor: 0.02,
+          rolloffFactor: 0.21,
           airAbsorptionMinHz: 740,
         });
         // Layer a physical seismic sub-wave underneath the recorded Sonniss blast (or full synth fallback)
         audio.playSpatialBuffer(nukeShockwaveBuffer, pos, {
+          channel: "blast",
           radius: 1650,
-          gain: playedRecorded ? 0.44 : 1.48,
+          gain: playedRecorded ? 0.48 : .86,
           referenceDistance: 125,
-          rolloffFactor: 0.022,
+          rolloffFactor: 0.21,
           airAbsorptionMinHz: playedRecorded ? 240 : 520,
           playbackRate: 0.92,
         });
@@ -489,8 +506,11 @@ export async function setup(ctx) {
   function playCannonImpactShockwave(payload = {}) {
     if (!audio?.context || typeof audio.playSpatialBuffer !== "function") return;
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const rapidFollowup = now - lastCannonImpactAudioAt < 115;
-    lastCannonImpactAudioAt = now;
+    // A distant burst must not suppress a different nearby impact.
+    const group = payload.ballId ?? payload.ownerId ?? "impact";
+    const rapidFollowup = now - (lastImpacts.get(group) ?? -Infinity) < 115;
+    for (const [id, at] of lastImpacts) if (now - at >= 115) lastImpacts.delete(id);
+    lastImpacts.set(group, now);
 
     const pierced = Boolean(payload.pierced);
     const charge = Math.max(0, Math.min(1, Number(payload.chargeRatio) || 0));
@@ -506,36 +526,33 @@ export async function setup(ctx) {
       : Math.max(0.70, Math.min(1.08, 1.04 - charge * 0.2 - (scaleFactor - 1) * 0.14));
 
     const recordedGroup = pierced ? "pierce" : "impact";
-    if (heavySounds.ready(recordedGroup)) {
+    const recorded = heavySounds.ready(recordedGroup);
+    const space = {
+      channel: "blast",
+      radius: 1250,
+      referenceDistance: pierced ? 42 : Math.round(54 * scaleFactor),
+      rolloffFactor: pierced ? .32 : .26,
+      airAbsorptionMinHz: 1200,
+      playbackRate,
+    };
+    if (recorded) {
       const baseRecordedGain = pierced
         ? 0.94
         : Math.min(1.24, (0.86 + charge * 0.24) * (0.9 + scaleFactor * 0.12));
       const gain = rapidFollowup ? baseRecordedGain * 0.46 : baseRecordedGain;
-      heavySounds.play(recordedGroup, pos, {
-        radius: 1250,
-        gain,
-        referenceDistance: pierced ? 54 : Math.round(70 * scaleFactor),
-        rolloffFactor: pierced ? 0.052 : 0.04,
-        airAbsorptionMinHz: 820,
-        playbackRate,
-      });
-      return;
+      heavySounds.play(recordedGroup, pos, { ...space, gain });
+      if (pierced) return;
     }
 
     const buffer = pierced
       ? (cannonPierceBuffer ??= createCannonPierceBuffer(audio.context))
       : (cannonImpactBuffer ??= createCannonImpactBuffer(audio.context));
-    const baseGain = pierced ? 1.12 : Math.min(1.52, (1.16 + charge * 0.34) * (0.88 + scaleFactor * 0.14));
-    const gain = rapidFollowup ? baseGain * 0.48 : baseGain;
+    // Retain a short pressure pulse under the recordings. The upper
+    // harmonics carry the attack on small speakers without raising the tail.
+    const baseGain = recorded ? .24 + charge * .07 : .82;
+    const gain = rapidFollowup ? baseGain * .48 : baseGain;
     try {
-      audio.playSpatialBuffer(buffer, pos, {
-        radius: 1250,
-        gain,
-        referenceDistance: pierced ? 54 : Math.round(68 * scaleFactor),
-        rolloffFactor: pierced ? 0.052 : 0.042,
-        airAbsorptionMinHz: 780,
-        playbackRate,
-      });
+      audio.playSpatialBuffer(buffer, pos, { ...space, gain });
     } catch {}
   }
 
@@ -995,8 +1012,9 @@ export async function setup(ctx) {
           z: Number(trajectory.startZ) || 0,
         }
         : { x: payload.x, y: payload.y ?? 0, z: payload.z };
-      // cannon.impact recorded layers are driven by playCannonImpactShockwave so charge/radius/rapidFollowup ducking apply.
-      if (payload.key === "cannon.impact" && heavySounds.ready("impact")) return;
+      // The paired impact event already plays the complete scene, including
+      // its cold-cache fallback. Standalone surface contacts still play here.
+      if (payload.key === "cannon.impact" || payload.pairedImpact) return;
       const recordedGroup = payload.key === "weapon.cannon" ? "launch"
         : payload.key === "cannon.pierce" ? "pierce" : null;
       if (recordedGroup && heavySounds.play(recordedGroup, initialPos, {

@@ -35,6 +35,11 @@ const LAYER_GROUPS = Object.freeze({
 });
 
 export function createHeavyWeaponSoundLayers(audio) {
+  const timers = new Set();
+  function reset() {
+    for (const id of timers) clearTimeout(id);
+    timers.clear();
+  }
   const buffers = new Map();
   const pending = new Map();
   const keys = [...new Set(Object.values(LAYER_GROUPS).flatMap((layers) => layers.map((l) => l.key)))];
@@ -90,13 +95,19 @@ export function createHeavyWeaponSoundLayers(audio) {
           else audio[method](buf, config);
         } catch {}
       };
-      if (layer.delayMs > 0) setTimeout(fireLayer, layer.delayMs);
-      else fireLayer();
+      if (layer.delayMs > 0) {
+        const id = setTimeout(() => {
+          timers.delete(id);
+          fireLayer();
+        }, layer.delayMs);
+        timers.add(id);
+      } else fireLayer();
     }
     return true;
   }
 
   return {
+    reset,
     ready,
     buffer,
     play,

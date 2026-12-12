@@ -21,7 +21,9 @@ export async function setup(ctx) {
   let rebuiltAt = -Infinity;
 
   function rebuild(now = Date.now()) {
-    if (now - rebuiltAt < 45) return;
+    // A wall-clock audio event can arrive between two simulation ticks.
+    // Never let a future timestamp pin the previous cells for the whole round.
+    if (now >= rebuiltAt && now - rebuiltAt < 45) return;
     rebuiltAt = now;
     cells.clear();
     for (const entity of entities.all()) {

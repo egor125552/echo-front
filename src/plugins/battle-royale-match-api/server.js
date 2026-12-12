@@ -812,6 +812,7 @@ export async function setup(ctx) {
     snapshot,
     snapshotFor,
     eventsForPlayer,
+    listenerIdFor: (id) => spectatorTargetFor(id)?.id ?? id,
     setEnemyAiMode,
     aiEnemiesState,
   });

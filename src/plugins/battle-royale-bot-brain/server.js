@@ -108,7 +108,8 @@ export function chooseUtilityDecision({
     const attackerPriority = underFire && threatTargetId && enemy.entityId === threatTargetId ? 0.42 : 1;
     const armorBreakPriority = sniperMode && armored && distance >= 12 ? 0.78 : 1;
     const distancePenalty = sniperMode && distance > 140 ? 1.45 : 1;
-    const score = distance * (1 - weakness * 0.22) * attackerPriority * armorBreakPriority * distancePenalty;
+    // Priority affects who is noticed first, never the physical separation.
+    const score = (enemy.priorityDistance ?? distance) * (1 - weakness * 0.22) * attackerPriority * armorBreakPriority * distancePenalty;
     if (score >= targetScore) continue;
     target = enemy;
     targetScore = score;

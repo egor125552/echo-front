@@ -118,6 +118,8 @@ export async function setup(ctx) {
   const audioContext = new AudioContextClass();
   const buffers = new Map();
   const activeChannels = new Map();
+  // One-shots and loops share the same world coordinates until playback ends.
+  const spatialVoices = new Set();
   let listener = { x: 0, y: 0, z: 0, angle: 0 };
   let injuryReverbMix = 0;
   let environmentReverbMix = 0;
@@ -143,9 +145,25 @@ export async function setup(ctx) {
   reverb.buffer = createReverbImpulse(audioContext);
   dryGain.gain.value = 1;
   wetGain.gain.value = 0;
+  // Preserve quiet directional cues. Only soften the tops of simultaneous
+  // transients after summing the dry and reverberant signals, with no lookahead.
+  let output = audioContext.destination;
+  if (typeof audioContext.createWaveShaper === "function") {
+    const safety = audioContext.createWaveShaper();
+    const curve = new Float32Array(4097);
+    for (let i = 0; i < curve.length; ++i) {
+      const sample = 4 * (2 * i / (curve.length - 1) - 1);
+      const above = Math.abs(sample) - .72;
+      curve[i] = above <= 0 ? sample : Math.sign(sample) * (.72 + .25 * Math.tanh(above / .25));
+    }
+    safety.curve = curve;
+    output = audioContext.createGain();
+    output.gain.value = .25;
+    output.connect(safety).connect(audioContext.destination);
+  }
   masterInput.connect(masterLowpass);
-  masterLowpass.connect(dryGain).connect(audioContext.destination);
-  masterLowpass.connect(reverb).connect(wetGain).connect(audioContext.destination);
+  masterLowpass.connect(dryGain).connect(output);
+  masterLowpass.connect(reverb).connect(wetGain).connect(output);
   foregroundInput.connect(foregroundLowpass);
   foregroundLowpass.connect(dryGain);
   foregroundLowpass.connect(reverb);
@@ -153,7 +171,13 @@ export async function setup(ctx) {
   ctx.events.on("game:snapshot", (snapshot) => {
     const spectatorId = snapshot?.spectator?.active ? snapshot.spectator.targetId : null;
     const observed = snapshot?.entities?.find((entity) => entity.id === (spectatorId ?? network.playerId));
-    if (observed) listener = { x: observed.x, y: observed.y ?? 0, z: observed.z, angle: observed.angle };
+    if (!observed || !Number.isFinite(observed.x) || !Number.isFinite(observed.z)) return;
+    const { x, z } = observed;
+    const y = observed.y ?? 0;
+    const angle = Number.isFinite(observed.angle) ? observed.angle : listener.angle;
+    if (x === listener.x && z === listener.z && y === listener.y && angle === listener.angle) return;
+    listener = { x, y, z, angle };
+    for (const refresh of spatialVoices) refresh();
   });
 
   async function load(url) {
@@ -277,7 +301,7 @@ export async function setup(ctx) {
   function rearCutoff(local) {
     if (local.distance < 0.001) return MASTER_FILTER_MAX_HZ;
     const rearAmount = Math.max(0, Math.min(1, -local.localForward / local.distance));
-    return MASTER_FILTER_MAX_HZ - rearAmount * 7000;
+    return MASTER_FILTER_MAX_HZ - rearAmount * 11500;
   }
 
   function playSpatialBuffer(buffer, position, {
@@ -303,6 +327,8 @@ export async function setup(ctx) {
 
     const mix = hybridSpatialMix(local.azimuth);
     const source = audioContext.createBufferSource();
+    // Keep envelope automation independent from distance and rotation.
+    const envelope = audioContext.createGain();
     const distanceGain = audioContext.createGain();
     const occlusionGain = audioContext.createGain();
     const occlusionFilter = audioContext.createBiquadFilter();
@@ -317,7 +343,8 @@ export async function setup(ctx) {
     source.buffer = buffer;
     source.loop = Boolean(loop);
     source.playbackRate.value = Math.max(0.4, Math.min(2.2, Number(playbackRate) || 1));
-    distanceGain.gain.value = gain * attenuation;
+    envelope.gain.value = Math.max(0, Number(gain) || 0);
+    distanceGain.gain.value = attenuation;
     occlusionGain.gain.value = 1 - occlusionAmount * 0.22;
     occlusionFilter.type = "lowpass";
     occlusionFilter.Q.value = 0.3;
@@ -344,7 +371,7 @@ export async function setup(ctx) {
     stereoGain.gain.setValueAtTime(mix.stereo, now);
     hrtfGain.gain.setValueAtTime(mix.hrtf, now);
 
-    source.connect(distanceGain).connect(occlusionGain).connect(occlusionFilter).connect(airFilter);
+    source.connect(envelope).connect(distanceGain).connect(occlusionGain).connect(occlusionFilter).connect(airFilter);
     airFilter.connect(stereoPanner).connect(stereoGain).connect(masterInput);
     airFilter.connect(hrtfPanner).connect(rearFilter).connect(hrtfGain).connect(masterInput);
     trackSource(source, channel, replace);
@@ -353,40 +380,43 @@ export async function setup(ctx) {
     else source.start();
 
     let currentPosition = { ...position };
-    let currentGain = Math.max(0, Number(gain) || 0);
-
+    let distance = local.distance;
+    let fading = false;
+    function refresh() {
+      const next = localize(currentPosition);
+      const blend = hybridSpatialMix(next.azimuth);
+      const at = audioContext.currentTime;
+      // A fresh target takes effect now even after a long pause between turns.
+      const steer = (param, value) => param.setTargetAtTime(value, at, 0.014);
+      steer(stereoPanner.pan, blend.pan);
+      steer(stereoGain.gain, blend.stereo);
+      steer(hrtfGain.gain, blend.hrtf);
+      // WebKit can leave HRTF at the original azimuth with setTargetAtTime.
+      // Set the coordinates together. HRTF crossfades its own impulse responses.
+      hrtfPanner.positionX.value = next.localRight;
+      hrtfPanner.positionY.value = next.localUp;
+      hrtfPanner.positionZ.value = -next.localForward;
+      steer(rearFilter.frequency, rearCutoff(next));
+      if (distance === next.distance) return;
+      distance = next.distance;
+      steer(airFilter.frequency, distanceAirCutoff(distance, radius, airAbsorptionMinHz));
+      steer(distanceGain.gain, distanceAttenuation(distance, {
+        maxDistance: radius, referenceDistance, rolloffFactor,
+      }));
+    }
+    spatialVoices.add(refresh);
+    source.addEventListener("ended", () => spatialVoices.delete(refresh), { once: true });
     return {
       source,
       update(nextPosition) {
+        if (!nextPosition || (nextPosition.x === currentPosition.x && nextPosition.z === currentPosition.z
+          && nextPosition.y === currentPosition.y)) return;
         currentPosition = { ...nextPosition };
-        const next = localize(currentPosition);
-        const nextMix = hybridSpatialMix(next.azimuth);
-        const nextAttenuation = distanceAttenuation(next.distance, {
-          maxDistance: radius,
-          referenceDistance,
-          rolloffFactor,
-        });
-        const at = audioContext.currentTime + 0.06;
-        stereoPanner.pan.linearRampToValueAtTime(nextMix.pan, at);
-        stereoGain.gain.linearRampToValueAtTime(nextMix.stereo, at);
-        hrtfGain.gain.linearRampToValueAtTime(nextMix.hrtf, at);
-        hrtfPanner.positionX.linearRampToValueAtTime(next.localRight, at);
-        hrtfPanner.positionY.linearRampToValueAtTime(next.localUp, at);
-        hrtfPanner.positionZ.linearRampToValueAtTime(-next.localForward, at);
-        rearFilter.frequency.linearRampToValueAtTime(rearCutoff(next), at);
-        airFilter.frequency.linearRampToValueAtTime(distanceAirCutoff(next.distance, radius, airAbsorptionMinHz), at);
-        distanceGain.gain.linearRampToValueAtTime(currentGain * nextAttenuation, at);
+        refresh();
       },
       setGain(nextGain, rampSec = 0.08) {
-        currentGain = Math.max(0, Number(nextGain) || 0);
-        const next = localize(currentPosition);
-        const nextAttenuation = distanceAttenuation(next.distance, {
-          maxDistance: radius,
-          referenceDistance,
-          rolloffFactor,
-        });
-        const at = audioContext.currentTime + Math.max(0.02, Number(rampSec) || 0.08);
-        distanceGain.gain.linearRampToValueAtTime(currentGain * nextAttenuation, at);
+        if (fading) return;
+        targetParam(envelope.gain, Math.max(0, Number(nextGain) || 0), (Number(rampSec) || 0.08) / 3);
       },
       setPlaybackRate(nextRate, rampSec = 0.08) {
         const clamped = Math.max(0.4, Math.min(2.2, Number(nextRate) || 1));
@@ -403,9 +433,11 @@ export async function setup(ctx) {
         const duration = Math.max(0.04, Number(durationSeconds) || 0.28);
         const now = audioContext.currentTime;
         const end = now + duration;
-        distanceGain.gain.cancelScheduledValues(now);
-        distanceGain.gain.setValueAtTime(distanceGain.gain.value, now);
-        distanceGain.gain.linearRampToValueAtTime(0, end);
+        fading = true;
+        const level = envelope.gain.value;
+        envelope.gain.cancelScheduledValues(now);
+        envelope.gain.setValueAtTime(level, now);
+        envelope.gain.linearRampToValueAtTime(0, end);
         try { source.stop(end + 0.02); } catch {}
       },
       stop() { try { source.stop(); } catch {} },
@@ -414,6 +446,7 @@ export async function setup(ctx) {
 
   ctx.services.provide("audio", {
     context: audioContext,
+    distanceTo: (position) => localize(position).distance,
     async resume() {
       if (audioContext.state === "running") return;
       await Promise.race([

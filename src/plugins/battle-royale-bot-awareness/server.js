@@ -155,13 +155,11 @@ export async function setup(ctx) {
   brain.decide = (botId, context = {}, now = Date.now()) => {
     const visible = Array.isArray(context.visibleEnemies) ? context.visibleEnemies : [];
     const lock = activeAttacker(botId, now);
-    const biasedVisible = visible.map((enemy) => ({
+    const rankedVisible = visible.map((enemy) => ({
       ...enemy,
-      distance: Math.max(0.1, Number(enemy.distance) || 0.1)
-        * (!enemy.entity?.bot ? BOT_HUMAN_DISTANCE_BIAS : 1)
-        * (lock?.attackerId === enemy.entityId ? BOT_ATTACKER_DISTANCE_BIAS : 1),
+      priorityDistance: awarenessScore(enemy.entity ?? {}, enemy.distance, lock),
     }));
-    const decision = originalDecide(botId, { ...context, visibleEnemies: biasedVisible }, now);
+    const decision = originalDecide(botId, { ...context, visibleEnemies: rankedVisible }, now);
     const attacker = lock
       ? visible.find((enemy) => enemy.entityId === lock.attackerId)
       : null;

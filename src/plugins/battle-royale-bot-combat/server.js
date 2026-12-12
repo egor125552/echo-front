@@ -1167,24 +1167,22 @@ export async function setup(ctx) {
       // Profile 0: building-recon (visits warehouse, two-storey-house, loot-house, forest-hut)
       // Profile 1: landmark-perimeter (patrols 35-70m outside buildings and shops)
       // Profile 2: wide-map-expedition (patrols wide outer/mid sectors across the whole map, 55-88% of safeLimit)
-      // Profile 3: tactical-sweep (sweeps mid-sectors; if within 80m of a grounded player, checks a 30-58m perimeter around that sector)
+      // Sweep around the last report, never a hidden live player position.
       if (!tutorial?.botsPassive?.() && routeProfile === 3) {
-        const humanTarget = entities.all().find((e) => (
-          e.alive && !e.bot && e.kind === "human" && !ctx.components.get(e.id, "Parachute")?.airborne
-        ));
-        const humanTransform = humanTarget ? ctx.components.get(humanTarget.id, "Transform") : null;
-        if (humanTransform) {
-          const distToHuman = distance3(transform, humanTransform);
-          const humanDistFromCenter = Math.hypot(Number(humanTransform.x) || 0, Number(humanTransform.z) || 0);
-          if (distToHuman <= 80 && humanDistFromCenter <= safeLimit + 18) {
+        const report = interest.heardFor?.(botId);
+        const focus = report?.expiresAt > now ? report : rememberedTarget(state, entities, now)?.transform;
+        if (focus) {
+          const distanceToFocus = distance3(transform, focus);
+          const focusRadius = Math.hypot(Number(focus.x) || 0, Number(focus.z) || 0);
+          if (distanceToFocus <= 80 && focusRadius <= safeLimit + 18) {
             let fallbackSector = null;
             for (let sAttempt = 0; sAttempt < 4; sAttempt += 1) {
               const sectorAngle = (((squadSeed % 360) + directionSign * (baseStep + sAttempt) * 52) * Math.PI) / 180;
               const ringRadius = Math.min(safeLimit * 0.85, 28 + ((baseStep + sAttempt) % 3) * 14);
               const raw = clampToSafeZone({
-                x: (Number(humanTransform.x) || 0) + Math.cos(sectorAngle) * ringRadius,
+                x: (Number(focus.x) || 0) + Math.cos(sectorAngle) * ringRadius,
                 y: 0,
-                z: (Number(humanTransform.z) || 0) + Math.sin(sectorAngle) * ringRadius,
+                z: (Number(focus.z) || 0) + Math.sin(sectorAngle) * ringRadius,
               });
               if (buildingIdAt(raw)) continue;
               if (!fallbackSector) fallbackSector = raw;

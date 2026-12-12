@@ -139,8 +139,9 @@ export async function setup(ctx) {
   const cooldowns = new Map();
   const heard = new Map();
   const exploration = new Map();
-  const lastCombatAtByTeam = new Map();
-  const lastHunterDispatchByPlayer = new Map();
+  const patrols = new Map();
+  let lastDispatchAt = 0;
+  let lastCombatAt = 0;
   let lastLullCheckAt = 0;
 
   function activeAssignmentCount(group, now) {
@@ -369,7 +370,7 @@ export async function setup(ctx) {
       z: Number(sound.z) || 0,
     };
     const sourceTeam = sound.entityId ? teams.teamOf(sound.entityId) : null;
-    if (sourceTeam) lastCombatAtByTeam.set(sourceTeam, now);
+    if (sourceTeam && String(sound.key).startsWith("weapon.")) lastCombatAt = now;
     const priority = soundPriority(sound);
     const candidates = [];
 
@@ -572,76 +573,38 @@ export async function setup(ctx) {
     const br = ctx.services.has("battle-royale") ? ctx.services.get("battle-royale") : null;
     if (br && (!br.isActive?.() || br.status?.(now)?.deployment?.active)) return 0;
 
-    const allEntities = entities.all();
-    const humans = allEntities.filter((e) => e?.alive && !e.bot);
-    if (!humans.length) return 0;
-
-    const enemyBots = allEntities.filter((e) => e?.alive && e.bot && !e.humanSquad);
-    if (!force && enemyBots.length < 6) return 0;
-
-    let totalDispatched = 0;
-    for (const human of humans) {
-      const ht = ctx.components.get(human.id, "Transform");
-      if (!ht || (Number(ht.y) || 0) > 8) continue;
-      const humanTeam = Number(teams.teamOf(human.id)) || 0;
-      const lastCombatAt = lastCombatAtByTeam.get(humanTeam) ?? 0;
-
-      let nearbyEnemy = false;
-      for (const bot of enemyBots) {
-        if (humanTeam > 0 && (Number(teams.teamOf(bot.id)) || 0) === humanTeam) continue;
-        const bt = ctx.components.get(bot.id, "Transform");
-        if (!bt) continue;
-        if (Math.hypot((Number(bt.x) || 0) - (Number(ht.x) || 0), (Number(bt.z) || 0) - (Number(ht.z) || 0)) <= 38) {
-          nearbyEnemy = true;
-          break;
-        }
-      }
-      if (nearbyEnemy && !force) {
-        lastCombatAtByTeam.set(humanTeam, now);
-        continue;
-      }
-
-      const lastDispatchAt = lastHunterDispatchByPlayer.get(human.id) ?? 0;
-      if (!force) {
-        if (lastCombatAt > 0 && now - lastCombatAt < BOT_COMBAT_LULL_MS) continue;
-        if (now - lastDispatchAt < BOT_HUNTER_DISPATCH_COOLDOWN_MS) continue;
-      }
-
-      const candidates = [];
-      for (const bot of enemyBots) {
-        if (humanTeam > 0 && (Number(teams.teamOf(bot.id)) || 0) === humanTeam) continue;
-        const bt = ctx.components.get(bot.id, "Transform");
-        if (!bt || (Number(bt.y) || 0) > 10) continue;
-        const dist = Math.hypot((Number(bt.x) || 0) - (Number(ht.x) || 0), (Number(bt.z) || 0) - (Number(ht.z) || 0));
-        if (!force && (dist < 60 || dist > 210)) continue;
-        candidates.push({ bot, dist });
-      }
-      candidates.sort((a, b) => a.dist - b.dist || String(a.bot.id).localeCompare(String(b.bot.id)));
-      const hunters = candidates.slice(0, 2);
-      if (!hunters.length) continue;
-
-      lastHunterDispatchByPlayer.set(human.id, now);
-      for (let i = 0; i < hunters.length; i += 1) {
-        const { bot } = hunters[i];
-        const angle = (i * Math.PI * 2) / Math.max(1, hunters.length);
-        const radius = 16 + (i % 2) * 8;
-        heard.set(bot.id, {
-          kind: "sound-interest",
-          sourceId: human.id,
-          key: "weapon.hunt",
-          gait: "run",
-          priority: 3.25,
-          confidence: 3,
-          heardAt: now,
-          x: (Number(ht.x) || 0) + Math.cos(angle) * radius,
-          y: 0,
-          z: (Number(ht.z) || 0) + Math.sin(angle) * radius,
-          expiresAt: now + 18_000,
-        });
-        totalDispatched += 1;
-      }
+    // During a lull, send idle patrols to a common public landmark.
+    // Silence is not a sound and contains no player position.
+    if (!force && (now - lastCombatAt < BOT_COMBAT_LULL_MS
+      || now - lastDispatchAt < BOT_HUNTER_DISPATCH_COOLDOWN_MS)) return 0;
+    const limit = safeZoneLimit(now);
+    const sites = [map.building, ...(map.navigationBuildings ?? []).map(b => b.bounds)]
+      .filter(Boolean)
+      .map(b => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 }))
+      .filter(p => Math.hypot(p.x, p.z) < limit);
+    const site = sites.length ? sites[Math.floor(now / BOT_HUNTER_DISPATCH_COOLDOWN_MS) % sites.length] : { x: 0, z: 0 };
+    const candidates = [];
+    for (const bot of entities.all()) {
+      if (!bot.alive || !bot.bot || bot.humanSquad || heard.get(bot.id)?.expiresAt > now) continue;
+      if (ctx.components.get(bot.id, "Parachute")?.airborne) continue;
+      const pos = ctx.components.get(bot.id, "Transform");
+      if (!pos || pos.y < -2 || pos.y > 10) continue;
+      const dist = distance3(pos, site);
+      if (dist < 30 || (!force && dist > 210)) continue;
+      candidates.push({ bot, dist, pos });
     }
-    return totalDispatched;
+    candidates.sort((a, b) => a.dist - b.dist);
+    const selected = candidates.slice(0, 2);
+    if (selected.length) lastDispatchAt = now;
+    for (const { bot, pos, dist } of selected) {
+      const offset = Math.min(20, limit * .18) / dist;
+      patrols.set(bot.id, {
+        kind: "poi-interest", priorityVisit: true,
+        x: site.x + (pos.x - site.x) * offset, y: 0, z: site.z + (pos.z - site.z) * offset,
+        expiresAt: now + 18_000,
+      });
+    }
+    return selected.length;
   }
 
   function targetFor(botId, transform, now = Date.now()) {
@@ -652,7 +615,14 @@ export async function setup(ctx) {
     clearExpired(botId, now);
 
     const sound = heard.get(botId);
-    if (sound) return { ...sound };
+    if (sound) {
+      patrols.delete(botId);
+      return { ...sound };
+    }
+    const patrol = patrols.get(botId);
+    if (patrol && patrol.expiresAt > now && distance3(transform, patrol) > BOT_INTEREST_REACHED_DISTANCE
+      && Math.hypot(patrol.x, patrol.z) <= safeZoneLimit(now)) return { ...patrol };
+    patrols.delete(botId);
 
     let assignment = assignments.get(botId);
     let point = pointForAssignment(assignment);
@@ -683,6 +653,7 @@ export async function setup(ctx) {
   }
 
   function clearBot(entityId) {
+    patrols.delete(entityId);
     assignments.delete(entityId);
     cooldowns.delete(entityId);
     heard.delete(entityId);
@@ -701,19 +672,15 @@ export async function setup(ctx) {
     const eventNow = Number.isFinite(payload?.now) ? Number(payload.now) : Date.now();
     recordAirdropInterest(payload, eventNow);
   });
-  ctx.events.on("combat:damage", ({ attackerId, targetId, now } = {}) => {
-    const eventNow = Number.isFinite(now) ? Number(now) : Date.now();
-    const aTeam = attackerId ? Number(teams.teamOf(attackerId)) || 0 : 0;
-    const tTeam = targetId ? Number(teams.teamOf(targetId)) || 0 : 0;
-    if (aTeam > 0) lastCombatAtByTeam.set(aTeam, eventNow);
-    if (tTeam > 0) lastCombatAtByTeam.set(tTeam, eventNow);
+  ctx.events.on("combat:damage", ({ now } = {}) => {
+    lastCombatAt = Number.isFinite(now) ? now : Date.now();
+  });
+  ctx.events.on("battle-royale:started", ({ startedAt } = {}) => {
+    lastLullCheckAt = lastDispatchAt = lastCombatAt = Number(startedAt) || Date.now();
+    for (const entries of [patrols, heard, assignments, cooldowns, exploration]) entries.clear();
   });
   ctx.events.on("entity:removed", ({ entityId }) => clearBot(entityId));
-  ctx.events.on("entity:died", ({ entityId }) => {
-    assignments.delete(entityId);
-    heard.delete(entityId);
-    exploration.delete(entityId);
-  });
+  ctx.events.on("entity:died", ({ entityId }) => clearBot(entityId));
   ctx.events.on("entity:respawned", ({ entityId }) => clearBot(entityId));
 
   ctx.services.provide("bot-interest", {

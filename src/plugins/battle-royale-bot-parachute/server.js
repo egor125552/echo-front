@@ -97,21 +97,23 @@ export async function setup(ctx) {
     const match = /^br-bot-(\d+)$/.exec(String(bot?.id ?? ""));
     if (!match) return null;
     const serial = Number(match[1]);
-    // Use bots 31..36 (teams 16, 17, 18 — 3 two-bot enemy squads) as contested drop squads near the player
+    // Use bots 31..36 (teams 16, 17, 18 — 3 two-bot enemy squads) as contested drop squads
     if (serial < 31 || serial > 36) return null;
-    const human = activeHumanLeader(bot);
-    if (!human) return null;
-    const humanTransform = ctx.components.get(human.id, "Transform");
-    if (!humanTransform) return null;
-    const squadIndex = Math.floor((serial - 31) / 2); // 0, 1, 2
-    const wingmanIndex = (serial - 31) % 2; // 0 = breacher, 1 = flanker
-    const bearings = [-0.65, 0.65, 0.0];
-    const distances = [22, 28, 34];
-    const bearing = bearings[squadIndex] ?? 0;
-    const radius = distances[squadIndex] ?? 26;
+    // Each pair approaches a public landmark, independent of player spawn.
+    const sites = new Map();
+    for (const b of [map.building, ...(map.navigationBuildings ?? []).map(item => item.bounds)]) {
+      if (!b || ![b.minX, b.maxX, b.minZ, b.maxZ].every(Number.isFinite)) continue;
+      sites.set([b.minX, b.maxX, b.minZ, b.maxZ].join(","), b);
+    }
+    if (!sites.size) return null;
+    const squadIndex = Math.floor((serial - 31) / 2);
+    const wingmanIndex = (serial - 31) % 2;
+    const site = [...sites.values()][(squadIndex + generation) % sites.size];
+    const bearing = stableHash(`approach:${generation}:${squadIndex}`) % 360 * Math.PI / 180;
+    const radius = Math.hypot(site.maxX - site.minX, site.maxZ - site.minZ) / 2 + 16;
     const wingmanLateral = wingmanIndex === 0 ? -2.8 : 2.8;
-    const baseX = (Number(humanTransform.x) || 0) - 36 + Math.cos(bearing) * radius;
-    const baseZ = (Number(humanTransform.z) || 0) + Math.sin(bearing) * radius;
+    const baseX = (site.minX + site.maxX) / 2 + Math.cos(bearing) * radius;
+    const baseZ = (site.minZ + site.maxZ) / 2 + Math.sin(bearing) * radius;
     return clampToMap({
       x: baseX - Math.sin(bearing) * wingmanLateral,
       y: 0,
