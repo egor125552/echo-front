@@ -128,6 +128,7 @@ export async function setup(ctx) {
   let pendingSquadOrder = null;
   let pendingInventoryAction = null;
   let pendingSpecialAction = null;
+  const equipmentMenus = new Map();
   const parcelItems = new Map(); // itemId -> quantity
   const parcelRecipients = new Set(); // squadmate entityId
   let suppressDownUntilRelease = false;
@@ -190,7 +191,7 @@ export async function setup(ctx) {
       button.addEventListener("click", () => {
         if (nowMs() < suppressMenuClickUntil) return;
         index = itemIndex;
-        void item.action?.();
+        void selectedItem()?.action?.();
       });
       li.append(button);
       ui.list.append(li);
@@ -643,6 +644,12 @@ export async function setup(ctx) {
         action: () => queueBuy("buyback", mate.id),
       });
     }
+    for (const offer of shopState.offers ?? []) {
+      items.push({
+        label: offer.name + " — " + offer.cost + " долларов",
+        action: () => queueBuy(offer.id),
+      });
+    }
     items.push({
       label: `Вызвать сброс «Электрический Лукашенко» (800 HP, 800 брони, электро-автомат, мини-ядерка) — ${electroDropCost} долларов`,
       action: () => queueBuy("electro-drop"),
@@ -930,6 +937,10 @@ export async function setup(ctx) {
       id: "squad-hub",
       title: `Отряд и инвентарь. Напарников в строю: ${aliveMates.length}`,
       items: [
+        ...[...equipmentMenus.values()].filter(menu => menu.visible(latestSnapshot)).map(menu => ({
+          label: menu.label,
+          action: () => show(menu.build(latestSnapshot), { push: true }),
+        })),
         {
           label: `Команды напарникам (${aliveMates.length} в строю)`,
           action: () => show(squadOrderScopeScreen(), { push: true }),
@@ -1489,11 +1500,12 @@ export async function setup(ctx) {
       return;
     }
     if (packet?.event === "shop:purchased" && p.entityId === network.playerId) {
-      announce(`Куплено: ${p.itemName}. Осталось ${p.balance} долларов.`);
       if (open && screen?.id === "shop") {
         screen = shopScreen();
-        render();
+        // Keep the focused native control and avoid interrupting purchase speech.
+        ui.title.textContent = screen.title;
       }
+      announce(`Куплено: ${p.itemName}. Осталось ${p.balance} долларов.` + (p.hint ? " " + p.hint : ""));
       return;
     }
     if (packet?.event === "shop:purchase-failed" && p.entityId === network.playerId) {
@@ -1503,6 +1515,8 @@ export async function setup(ctx) {
         "capacity-full": "С собой уже максимум этого предмета.",
         "no-dead-teammate": "Все напарники сейчас живы.",
         "too-far": "Вы отошли от магазина.",
+        "already-owned": "Транспорт уже куплен.",
+        "requires-vehicle": "Сначала купите транспорт с пультом.",
       };
       announce(reasons[p.reason] ?? "Покупка недоступна.");
     }
@@ -1687,8 +1701,15 @@ export async function setup(ctx) {
         closeMenu({ announceClose: false });
         announce("Вы отошли от магазина.");
       } else {
+        const previous = currentItems();
         screen = shopScreen();
-        ui.title.textContent = screen.title;
+        if (ui.title.textContent !== screen.title) ui.title.textContent = screen.title;
+        if (previous.length !== currentItems().length) render();
+        else currentItems().forEach((item, i) => {
+          if (item.label === previous[i]?.label) return;
+          const button = ui.list.querySelector('[data-menu-index="' + i + '"]');
+          if (button && button.textContent !== item.label) button.textContent = item.label;
+        });
       }
     }
   });
@@ -1712,6 +1733,14 @@ export async function setup(ctx) {
     openMap,
     openShop,
     openSquadMenu,
+    registerEquipment(id, menu) {
+      equipmentMenus.set(id, menu);
+      return () => {
+        if (!menu.visible(latestSnapshot)) return;
+        stack = [];
+        show(menu.build(latestSnapshot));
+      };
+    },
     close: closeMenu,
     get open() { return open; },
     get screen() { return screen?.id ?? null; },

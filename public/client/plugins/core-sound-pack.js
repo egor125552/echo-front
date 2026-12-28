@@ -1056,6 +1056,7 @@ export async function setup(ctx) {
       const handle = await audio.playSpatial(url, initialPos, {
         radius: trajectory ? Math.max(payload.radius ?? 650, 1200) : (payload.radius ?? 40),
         gain: profile.gain,
+        distanceScale: payload.zoom ?? 1,
         referenceDistance: profile.referenceDistance,
         rolloffFactor: profile.rolloffFactor,
         airAbsorptionMinHz: profile.airAbsorptionMinHz,

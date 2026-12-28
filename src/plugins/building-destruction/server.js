@@ -1102,6 +1102,25 @@ export async function setup(ctx) {
   };
 
   ctx.services.provide("building-destruction", {
+    // A kinetic breach releases only intersected sections. No ignition or ground removal.
+    breach(origin, radius, now, { major = false, direction = null } = {}) {
+      const context = { origin: { ...origin }, blastRadius: radius, blastPower: major ? 2.8 : 1.6,
+        kind: "kinetic", major, impulseDir: direction };
+      let count = 0;
+      for (const part of parts.values()) {
+        if (!sameSpace(part, origin) || (!major && !ENCLOSURE_TYPES.has(part.type))) continue;
+        const at = nearestPoint(part.shape, origin);
+        const d = distance3(at, origin);
+        if (d > radius) continue;
+        const delay = major ? Math.round(d * 6) : 0;
+        if (part.fracturable && !major) {
+          affect(part, context, now, delay,
+            point => distance3(point, origin) <= radius + .35 ? part.maxHp * 2 : 0, at, 55);
+          if (Number.isFinite(part.grid?.next)) count++;
+        } else if (queuePartBreak(part, now, delay, context)) count++;
+      }
+      return count;
+    },
     buildingStates: buildingStatesList,
     stageOf: (group) => evaluateBuildingStage(partsByGroup.get(String(group)) ?? []).stage,
     summary: () => ({

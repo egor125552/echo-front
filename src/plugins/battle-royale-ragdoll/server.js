@@ -97,7 +97,9 @@ function vecSub(a, b) {
 }
 
 function yawRotation(angle) {
-  const half = (Number(angle) || 0) / 2;
+  // Match basis(): the local right axis is (cos a, 0, sin a).
+  // Positive mathematical Y rotation would mirror the joint anchors.
+  const half = -(Number(angle) || 0) / 2;
   return { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) };
 }
 
@@ -993,12 +995,32 @@ export async function setup(ctx) {
     vz = 0,
     dead = false,
     allowDowned = false,
+    spin = 0,
     now = frameNow,
   } = {}) {
     const linVx = Number(vx) || 0;
     const linVy = Number(vy) || 0;
     const linVz = Number(vz) || 0;
     const existing = active.get(entityId);
+    // Keep joints coherent when a second impulse reverses a body in mid-air.
+    if (spin && !dead) {
+      const t = ctx.components.get(entityId, "Transform");
+      const position = t && {x:t.x, y:t.y+.22, z:t.z};
+      if (!existing && !activate(entityId, { reason, position, allowDowned, velocity: {x:linVx,y:linVy,z:linVz} }, now)) return false;
+      const entry = active.get(entityId);
+      if (!entry || entry.dead) return false;
+      const center = entry.byName.get("pelvis").body.translation();
+      const omega = clamp(spin, -12, 12);
+      entry.reason = reason;
+      entry.stableSeconds = 0;
+      entry.recoveryRequested = false;
+      for (const {body} of entry.parts) {
+        const p = body.translation();
+        body.setLinvel({ x: linVx, y: linVy - omega * (p.z - center.z), z: linVz + omega * (p.y - center.y) }, true);
+        body.setAngvel({ x: omega, y: 0, z: 0 }, true);
+      }
+      return true;
+    }
     if (existing) {
       if (dead) existing.dead = true;
       for (const part of existing.parts) {

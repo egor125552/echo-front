@@ -95,7 +95,7 @@ export async function setup(ctx) {
     lastFrameAt = now;
 
     if (localAngle != null && Math.abs(localTurn) > 0.0005 && dt > 0) {
-      localAngle = wrapAngle(localAngle + localTurn * LOCAL_TURN_SPEED * dt);
+      localAngle = wrapAngle(localAngle + localTurn * (target?.remote?.turnSpeed ?? LOCAL_TURN_SPEED) * dt);
     }
 
     if (target) {

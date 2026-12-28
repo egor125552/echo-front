@@ -313,7 +313,9 @@ export async function setup(ctx) {
           const holdingHeavyCannon = selectedWeaponId === "cannon" && !entity.electroJumpActive;
 
           const baseTurnSpeed = entity.bot ? BOT_TURN_SPEED : HUMAN_TURN_SPEED;
-          const turnSpeed = holdingHeavyCannon ? baseTurnSpeed * 0.55 : baseTurnSpeed;
+          const profile = entity.bot ? null : { entityId, now, dt: safeDt, input, transform };
+          if (profile) ctx.events.emit("movement:profile", profile);
+          const turnSpeed = profile?.turnSpeed ?? (holdingHeavyCannon ? baseTurnSpeed * 0.55 : baseTurnSpeed);
           let rawForward = input.forward;
           const strafeFactor = entity.bot ? 0.7 : 1;
           let rawStrafe = input.strafe * strafeFactor;
@@ -386,9 +388,9 @@ export async function setup(ctx) {
           const baseSpeed = holdingHeavyCannon
             ? (transform.crouching ? 1.25 : 1.85)
             : (effectiveSprint ? 5.4 : (transform.crouching ? 2.15 : 3.25));
-          const speed = Number.isFinite(transform.movementSpeed)
+          const speed = profile?.speed ?? (Number.isFinite(transform.movementSpeed)
             ? (holdingHeavyCannon ? Math.min(Math.max(0, transform.movementSpeed), baseSpeed) : Math.max(0, transform.movementSpeed))
-            : baseSpeed;
+            : baseSpeed);
           const scale = inputLength > 1 ? 1 / inputLength : 1;
           const forward = rawForward * scale;
           const strafe = rawStrafe * scale;
@@ -484,9 +486,9 @@ export async function setup(ctx) {
           }
 
           const horizontalMoved = Math.hypot(moved.x, moved.z);
-          if (horizontalMoved < 0.0001) continue;
+          if (horizontalMoved < 0.0001 || profile?.silentSteps) continue;
           transform.stepDistance += horizontalMoved;
-          const threshold = transform.downed ? 0.65 : (input.sprint ? 1.15 : 1.55);
+          const threshold = profile?.stride ?? (transform.downed ? 0.65 : (input.sprint ? 1.15 : 1.55));
           if (transform.stepDistance >= threshold) {
             transform.stepDistance %= threshold;
             const gait = transform.downed ? "crawl" : (input.sprint ? "run" : "walk");

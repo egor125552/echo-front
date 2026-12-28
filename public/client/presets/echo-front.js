@@ -46,6 +46,7 @@ import * as tutorialGuide from "../plugins/tutorial-guide.js";
 import * as lootAnnouncer from "../plugins/battle-royale-loot-announcer.js";
 import * as parachuteAnnouncer from "../plugins/parachute-announcer.js";
 import * as vehicleAnnouncer from "../plugins/battle-royale-vehicle-announcer.js";
+import * as remoteVehicle from "../plugins/remote-vehicle.js";
 import * as developerSettingsUi from "../plugins/developer-settings-ui.js";
 
 export const echoFrontClientPreset = [
@@ -98,4 +99,5 @@ export const echoFrontClientPreset = [
   parachuteAnnouncer,
   vehicleAnnouncer,
   developerSettingsUi,
+  remoteVehicle,
 ];

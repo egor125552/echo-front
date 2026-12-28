@@ -286,6 +286,9 @@ summary {
   margin-top: 0.85rem;
 }
 
+.touch-menu-actions .remote-button { grid-column: 1 / -1; }
+.touch-menu-actions .remote-button[hidden] { display: none; }
+
 .touch-grid button,
 .touch-actions button {
   min-height: 3.15rem;

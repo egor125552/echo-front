@@ -250,7 +250,11 @@ export async function setup(ctx) {
             : baseDirection,
           targetId: null,
         };
-    const direction = resolved?.direction ?? baseDirection;
+    const aim = { entityId, weaponId: weapon.id, now, range: definition.range,
+      damage: definition.damage, direction: resolved?.direction ?? baseDirection,
+      targetId: resolved?.targetId ?? null };
+    ctx.events.emit("weapon:aim", aim);
+    const direction = aim.direction;
 
     const input = ctx.components.get(entityId, "Input");
     const baseSpeed = Number.isFinite(transform.movementSpeed)
@@ -280,7 +284,7 @@ export async function setup(ctx) {
       y: (Number(transform.y) || 0) + muzzleHeight,
       z: transform.z + direction.z * muzzleOffset,
     };
-    const projectileId = projectiles.spawn({
+    const projectileId = aim.replacementId ?? projectiles.spawn({
       shooterId: entityId,
       weaponId: weapon.id,
       damage: definition.damage,
@@ -315,7 +319,8 @@ export async function setup(ctx) {
       weaponId: weapon.id,
       ammo: weapon.ammo,
       targetId: null,
-      assistedTargetId: resolved?.targetId ?? null,
+      assistedTargetId: aim.targetId,
+      now,
       projectileId,
       muzzleVelocity: definition.muzzleVelocity,
       projectileMass: definition.projectileMass,

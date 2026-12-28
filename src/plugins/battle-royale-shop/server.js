@@ -106,6 +106,14 @@ export async function setup(ctx) {
   const getCrateGenerator = () => (ctx.services.has("crate-generator") ? ctx.services.get("crate-generator") : null);
   const getSpecialOps = () => (ctx.services.has("special-ops") ? ctx.services.get("special-ops") : null);
 
+  const offers = new Map();
+  function registerOffer({ id, name, cost, grant, label, hint }) {
+    if (!id || offers.has(id) || !Number.isSafeInteger(cost) || cost <= 0 || typeof grant !== "function") {
+      throw new Error("Invalid shop offer " + id);
+    }
+    offers.set(id, { id, name, cost, grant, label, hint });
+  }
+
   const balances = new Map();
   const proximityPrompts = new Map();
   const activeBounties = new Map();
@@ -332,6 +340,24 @@ export async function setup(ctx) {
 
     const itemId = String(request.itemId ?? "").trim();
     const cash = balanceOf(buyerId);
+
+    const offer = offers.get(itemId);
+    if (offer) {
+      const { name, cost, grant } = offer;
+      const failure = cash < cost ? "insufficient-funds" : grant(buyerId, now);
+      if (failure) {
+        ctx.events.emit("shop:purchase-failed", {
+          entityId: buyerId, itemId, reason: failure, required: cost, balance: cash, now,
+        });
+        return { ok: false, reason: failure, required: cost, balance: cash };
+      }
+      spendCash(buyerId, cost);
+      ctx.events.emit("shop:purchased", {
+        entityId: buyerId, itemId, itemName: name, hint: offer.hint, cost, balance: balanceOf(buyerId),
+        shopId: shop.id, shopName: shop.name, now,
+      });
+      return { ok: true, itemId, balance: balanceOf(buyerId) };
+    }
 
     if (itemId === "buyback") {
       const deadMates = deadTeammatesFor(buyerId);
@@ -758,6 +784,9 @@ export async function setup(ctx) {
         distance: Number(near.distance.toFixed(2)),
       } : null,
       deadTeammates: deadMates,
+      ...(near && offers.size ? { offers: [...offers.values()].map(({ id, name, cost, label }) => ({
+        id, cost, name: label?.(playerId) ?? name,
+      })) } : {}),
       activeBounty: bountyTarget && bountyTransform ? {
         targetId: bountyTarget.id,
         targetName: bountyTarget.name ?? "Вражеский боец",
@@ -1053,6 +1082,7 @@ export async function setup(ctx) {
 
   ctx.services.provide("shop", {
     stations: shopsList,
+    registerOffer,
     nearestShop,
     balanceOf,
     grantCash,

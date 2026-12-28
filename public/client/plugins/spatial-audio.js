@@ -287,6 +287,9 @@ export async function setup(ctx) {
     else source.start();
     return {
       source,
+      setPlaybackRate(rate, ramp = .08) {
+        source.playbackRate.linearRampToValueAtTime(Math.max(.4, Math.min(2.2, rate)), audioContext.currentTime + ramp);
+      },
       setGain(nextGain, timeConstant = 0.18) {
         targetParam(gainNode.gain, Math.max(0, Number(nextGain) || 0), timeConstant);
       },
@@ -316,9 +319,10 @@ export async function setup(ctx) {
     loop = false,
     offset = 0,
     playbackRate = 1,
+    distanceScale = 1,
   } = {}) {
     const local = localize(position);
-    const attenuation = distanceAttenuation(local.distance, {
+    const attenuation = distanceAttenuation(local.distance * distanceScale, {
       maxDistance: radius,
       referenceDistance,
       rolloffFactor,
@@ -351,7 +355,7 @@ export async function setup(ctx) {
     occlusionFilter.frequency.value = occlusionCutoff(occlusionAmount);
     airFilter.type = "lowpass";
     airFilter.Q.value = 0.2;
-    airFilter.frequency.value = distanceAirCutoff(local.distance, radius, airAbsorptionMinHz);
+    airFilter.frequency.value = distanceAirCutoff(local.distance * distanceScale, radius, airAbsorptionMinHz);
     stereoPanner.pan.value = mix.pan;
 
     hrtfPanner.panningModel = "HRTF";
@@ -399,8 +403,8 @@ export async function setup(ctx) {
       steer(rearFilter.frequency, rearCutoff(next));
       if (distance === next.distance) return;
       distance = next.distance;
-      steer(airFilter.frequency, distanceAirCutoff(distance, radius, airAbsorptionMinHz));
-      steer(distanceGain.gain, distanceAttenuation(distance, {
+      steer(airFilter.frequency, distanceAirCutoff(distance * distanceScale, radius, airAbsorptionMinHz));
+      steer(distanceGain.gain, distanceAttenuation(distance * distanceScale, {
         maxDistance: radius, referenceDistance, rolloffFactor,
       }));
     }

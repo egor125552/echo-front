@@ -87,6 +87,7 @@ import * as botVehicles from "../plugins/battle-royale-bot-vehicles/server.js";
 import * as tacticsInventory from "../plugins/battle-royale-tactics-inventory/server.js";
 import * as destruction from "../plugins/building-destruction/server.js";
 import * as specialOps from "../plugins/battle-royale-special-ops/server.js";
+import * as remoteVehicle from "../plugins/remote-vehicle/server.js";
 import * as developerSettings from "../plugins/developer-settings/server.js";
 
 export const battleRoyalePreset = [
@@ -176,6 +177,7 @@ export const battleRoyalePreset = [
   tacticsInventory,
   specialOps,
   destruction,
+  remoteVehicle,
   developerSettings,
 ];
 

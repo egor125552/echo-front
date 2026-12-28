@@ -1153,6 +1153,22 @@ export async function setup(ctx) {
     return !(entry.body?.isSleeping?.() ?? false);
   }
 
+  function removeEmpty(vehicleId, now, reason = "abandoned") {
+    const entry = extras.get(vehicleId);
+    if (!entry || entry.driverId || entry.passengerIds.length) return false;
+    const body = bodyState(entry);
+    if (!body) return false;
+    // The primary jeep owns the shared vehicle simulation and is not an extra.
+    physics.world.removeVehicleController(entry.controller);
+    physics.removeDynamicBody(entry.id);
+    extras.delete(entry.id);
+    despawnCounts[entry.tuning.kind] += 1;
+    ctx.events.emit("vehicle:despawned", {
+      vehicleId:entry.id,vehicleKind:entry.tuning.kind,reason,now,x:body.x,y:body.y,z:body.z,
+    });
+    return true;
+  }
+
   function cleanAbandonedVehicles(now) {
     if (firstFleetTickAt === null) firstFleetTickAt = now;
     if (now < nextAbandonedCheckAt) return;
@@ -1182,17 +1198,7 @@ export async function setup(ctx) {
       // A remote unused spawn is not clutter. Only recycle a local pile-up,
       // or a car that was already driven and has been unused for a minute.
       if (nearbyEmpty < ABANDONED_VEHICLE_LOCAL_EMPTY && !entry.hasBeenDriven) continue;
-      if (entry.driverId || entry.passengerIds.length) continue;
-      // The Rapier vehicle controller must go before its rigid body.
-      physics.world.removeVehicleController(entry.controller);
-      physics.removeDynamicBody(entry.id);
-      extras.delete(entry.id);
-      despawnCounts[entry.tuning.kind] += 1;
-      ctx.events.emit("vehicle:despawned", {
-        vehicleId: entry.id, vehicleKind: entry.tuning.kind,
-        reason: "abandoned", now, x: body.x, y: body.y, z: body.z,
-      });
-      break;
+      if (removeEmpty(entry.id, now)) break;
     }
   }
 
@@ -1472,6 +1478,7 @@ export async function setup(ctx) {
 
   Object.assign(vehicles, {
     enterDistance: ENTER_DISTANCE,
+    removeEmpty,
     interact,
     enter,
     enterBot,

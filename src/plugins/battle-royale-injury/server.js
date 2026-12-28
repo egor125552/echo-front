@@ -271,7 +271,8 @@ export async function setup(ctx) {
         || (Boolean(entity.juggernaut || entity.allowSoloSelfRevive) && hasStim)
       );
 
-    if (!canDownHuman && !canDownSquadBot) return;
+    if (packet.source?.finish) return;
+    if (!canDownHuman && !canDownSquadBot && !packet.source?.forceDown) return;
 
     pauseTeamRevive(entity.id, "reviver-downed", packet.now);
     const hp = ctx.components.get(entity.id, "Health");
@@ -373,7 +374,7 @@ export async function setup(ctx) {
         radius: 46,
       });
     }
-    wipeOrphanedDownedBots(teams.teamOf(entity.id), packet.source?.attackerId ?? null, packet.now);
+    if (!packet.source?.forceDown) wipeOrphanedDownedBots(teams.teamOf(entity.id), packet.source?.attackerId ?? null, packet.now);
   });
 
   ctx.events.on("entity:died", ({ entityId, killerId, weaponId, now = Date.now() }) => {
