@@ -370,26 +370,20 @@ export async function setup(ctx) {
       if (event.code === "KeyN") stimulantPressed = true;
       if (event.code === "KeyU") fastStimulantPressed = true;
       if (event.code === "KeyT") turboStimulantPressed = true;
-      if (event.code === "Space") {
-        if (electroJumpAirborne) {
-          // While gliding/rising in Super-Jump: Space deploys parachute (KeyJ or KeyX slams down!)
-          parachutePressed = true;
-        } else {
-          parachutePressed = true;
-          if (electroSuitActive) {
-            if (spaceHoldTimer != null) clearTimeout(spaceHoldTimer);
-            spaceElectroTriggered = false;
-            spaceHoldTimer = setTimeout(() => {
-              spaceHoldTimer = null;
-              if (enabled && pressed.has("Space") && electroSuitActive) {
-                spaceElectroTriggered = true;
-                electroJumpPressed = true;
-                electroJumpHeld = true;
-                notifyChanged("key:Space:electro-jump");
-              }
-            }, 240);
+      // Always send the initial impulse, including during a super-jump.
+      if (event.code === "Space") parachutePressed = true;
+      if (event.code === "Space" && electroSuitActive && !electroJumpAirborne) {
+        if (spaceHoldTimer != null) clearTimeout(spaceHoldTimer);
+        spaceElectroTriggered = false;
+        spaceHoldTimer = setTimeout(() => {
+          spaceHoldTimer = null;
+          if (enabled && pressed.has("Space") && electroSuitActive) {
+            spaceElectroTriggered = true;
+            electroJumpPressed = true;
+            electroJumpHeld = true;
+            notifyChanged("key:Space:electro-jump");
           }
-        }
+        }, 240);
       }
       if (event.code === "KeyE") interactPressed = true;
       if (event.code === "KeyV") crouchPressed = true;
