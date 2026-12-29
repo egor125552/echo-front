@@ -203,7 +203,8 @@ const connection = document.querySelector("#connection-status");
 const modeValue = document.querySelector("#mode-value");
 const firstRunRecommendation = document.querySelector("#first-run-recommendation");
 const startupStatus = document.querySelector("#startup-status");
-const startButtons = [tutorialButton, playButton, battleRoyaleButton].filter(Boolean);
+const modsButton = document.querySelector("#mods-switch");
+const startButtons = [modsButton, tutorialButton, playButton, battleRoyaleButton].filter(Boolean);
 const FIRST_RUN_SEEN_KEY = "echo-front.first-run-seen-v1";
 
 function firstRunSeen() {
@@ -253,7 +254,7 @@ async function diagnoseServerFailure(mode, room, networkDetails = {}) {
   diagnosisPromise = (async () => {
     try {
       const exactResponse = await fetch(
-        `/api/play-error?room=${encodeURIComponent(wantedRoom)}&mode=${encodeURIComponent(wantedMode)}`,
+        `/api/play-error?${host.services.get("network").mods ? "mods=1&" : ""}room=${encodeURIComponent(wantedRoom)}&mode=${encodeURIComponent(wantedMode)}`,
         { cache: "no-store", headers: { Accept: "application/json" } },
       );
       let exact = null;
@@ -301,11 +302,12 @@ async function diagnoseServerFailure(mode, room, networkDetails = {}) {
   return diagnosisPromise;
 }
 
-async function resolveBattleRoyaleRoom({ playerId = null, excludeRoom = null } = {}) {
+async function resolveBattleRoyaleRoom({ playerId = null, mods = false, excludeRoom = null } = {}) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
   try {
     const url = new URL("/api/br-lobby", location.origin);
+    if (mods) url.searchParams.set("mods", "1");
     if (playerId) url.searchParams.set("player", playerId);
     if (excludeRoom) url.searchParams.set("exclude", excludeRoom);
     const response = await fetch(url.toString(), {
@@ -331,6 +333,7 @@ async function start(mode, {
   excludeRoom = null,
   loadingMessage = null,
 } = {}) {
+  const mods = !tutorial && modsButton?.getAttribute("aria-pressed") === "true";
   setButtonsDisabled(true);
   if (newMatchButton) {
     newMatchButton.hidden = true;
@@ -347,7 +350,7 @@ async function start(mode, {
       ? "Королевская битва"
       : "Командный бой";
   connection.textContent = "Подготовка";
-  if (modeValue) modeValue.textContent = modeLabel;
+  if (modeValue) modeValue.textContent = modeLabel + (mods ? " с модами" : "");
   gamePanel.hidden = false;
   document.documentElement.dataset.gameActive = "true";
   document.querySelector("#gesture-stage").hidden = false;
@@ -357,7 +360,7 @@ async function start(mode, {
     const speech = host.services.get("speech");
     // Safari grants speech playback only within a real user action. Speak before
     // the first await, or the original click can lose its WebKit activation.
-    const loadingText = loadingMessage || "Загрузка звуков, пожалуйста подождите";
+    const loadingText = (mods ? "Матч с модами. " : "") + (loadingMessage || "Загрузка звуков, пожалуйста подождите");
     if (startupStatus) startupStatus.textContent = loadingText;
     // Begin both WebAudio and speech under this same synchronous button click.
     const audioResume = host.services.get("audio").resume();
@@ -382,7 +385,7 @@ async function start(mode, {
         room = `tutorial-${network.sessionId}`;
       } else if (mode === "battle-royale") {
         room = await resolveBattleRoyaleRoom({
-          playerId: network.sessionId,
+          playerId: network.sessionId, mods,
           excludeRoom,
         });
       } else {
@@ -390,7 +393,7 @@ async function start(mode, {
       }
     }
     host.events.emit("tutorial:requested", { enabled: tutorial });
-    network.connect(room, { mode, tutorial });
+    network.connect(room, { mode, tutorial, mods });
   } catch (error) {
     reportError("Не удалось запустить игру", error, { mode, tutorial, phase: "game-start" });
     setButtonsDisabled(false);

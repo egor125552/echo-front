@@ -23,8 +23,8 @@ export function createWorld(ctx) {
   const pos = id => ctx.components.get(id, "Transform");
   const riding = id => vehicles.isDriving(id) || vehicles.isPassenger?.(id);
   const airborne = id => ctx.components.get(id, "Parachute")?.airborne || entities.get(id)?.electroJumpActive;
-  const available = id => entities.get(id)?.alive && pos(id) && !injury.isDowned(id)
-    && !ragdoll.isActive(id) && !airborne(id) && !riding(id);
+  const available = (id, allowFlight = false) => entities.get(id)?.alive && pos(id) && !injury.isDowned(id)
+    && !ragdoll.isActive(id) && (allowFlight || !airborne(id)) && !riding(id);
   function ally(id, other) {
     const owner = entities.get(id), target = entities.get(other);
     return id === other || !owner || !target || (teams.teamOf(id) > 0 && teams.teamOf(id) === teams.teamOf(other))

@@ -266,9 +266,9 @@ export async function setup(ctx) {
     return crate;
   }
 
-  function finalizeAirdropLanding(crate, now = Date.now()) {
+  function finalizeAirdropLanding(crate, now = Date.now(), floor = 0) {
     if (!crate || crate.airdropPhase === "landed") return false;
-    crate.y = 0;
+    crate.y = floor;
     crate.airdropPhase = "landed";
     crate.landedAt = now;
     cratePhysics.registerCrate?.(crate);
@@ -278,7 +278,7 @@ export async function setup(ctx) {
       crateId: crate.id,
       loot: crate.loot,
       x: crate.x,
-      y: 0,
+      y: floor,
       z: crate.z,
       airdrop: true,
       juggernaut: isJuggernaut,
@@ -293,7 +293,7 @@ export async function setup(ctx) {
       entityId: null,
       key: (isJuggernaut || isElectro) ? "airdrop.juggernaut" : "airdrop.landed",
       x: crate.x,
-      y: 0,
+      y: floor,
       z: crate.z,
       radius: (isJuggernaut || isElectro) ? 900 : 135,
       now,
@@ -305,6 +305,7 @@ export async function setup(ctx) {
     x = null,
     z = null,
     altitude = AIRDROP_ALTITUDE,
+    floor = 0,
     nearEntityId = null,
     juggernaut = false,
     loot = null,
@@ -346,7 +347,7 @@ export async function setup(ctx) {
       airdrop: true,
       juggernaut: isJuggernaut,
       electroLukashenko: isElectro,
-      airdropPhase: startY > 0 ? "descending" : "landed",
+      airdropPhase: "descending",
       spawnedAt: now,
       landedAt: startY > 0 ? null : now,
     };
@@ -374,7 +375,7 @@ export async function setup(ctx) {
     }
 
     if (startY <= 0) {
-      finalizeAirdropLanding(crate, now);
+      finalizeAirdropLanding(crate, now, floor);
     }
     return crate;
   }

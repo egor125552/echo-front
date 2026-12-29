@@ -174,22 +174,22 @@ export async function setup(ctx) {
     if (index >= items.length) index = Math.max(0, items.length - 1);
     ui.title.textContent = screen.title;
     ui.list.replaceChildren();
+    let focused = null;
     items.forEach((item, itemIndex) => {
       const li = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = item.label;
       button.dataset.menuIndex = String(itemIndex);
-      if (itemIndex === index) button.setAttribute("aria-current", "true");
       button.addEventListener("focus", () => {
         index = itemIndex;
-        for (const el of ui.list.querySelectorAll("button")) {
-          if (el === button) el.setAttribute("aria-current", "true");
-          else el.removeAttribute("aria-current");
-        }
+        if (focused === button) return;
+        focused?.removeAttribute("aria-current");
+        focused = button;
+        button.setAttribute("aria-current", "true");
       });
-      button.addEventListener("click", () => {
-        if (nowMs() < suppressMenuClickUntil) return;
+      button.addEventListener("click", (event) => {
+        if (event.detail > 0 && nowMs() < suppressMenuClickUntil) return;
         index = itemIndex;
         void selectedItem()?.action?.();
       });
@@ -218,7 +218,7 @@ export async function setup(ctx) {
     if (page) {
       page.inert = open;
       if (open) page.setAttribute("aria-hidden", "true");
-      else page.removeAttribute("aria-hidden");
+      else page.removeAttribute?.("aria-hidden");
     }
     if (open) {
       input.disable();
@@ -431,7 +431,10 @@ export async function setup(ctx) {
       : network;
     const isAi = (enemyAi?.mode ?? enemyAi?.enemyAiMode) === "ai";
     const items = [
-      ...(network.mode === "battle-royale"
+      ...[...equipmentMenus.values()].filter(menu => menu.main && menu.visible(latestSnapshot)).map(menu => ({
+        label:menu.label, action:()=>show(menu.build(latestSnapshot),{push:true}),
+      })),
+      ...(network.mode === "battle-royale" && latestSnapshot?.navigation
         ? [{ label: "Карта", action: () => show(mapScreen(), { push: true }) }]
         : []),
       { label: "Друзья", action: () => show(friendsScreen(), { push: true }) },
@@ -472,6 +475,13 @@ export async function setup(ctx) {
         },
       });
     }
+    if (!network.tutorial) items.push({
+      label: "Выйти к выбору режима",
+      action: () => show({id:"exit",title:"Покинуть текущий матч?",items:[
+        {label:"Остаться в бою",action:()=>closeMenu()},
+        {label:"Выйти к выбору режима",action:()=>{ network.disconnect(); location.reload(); }},
+      ]},{push:true}),
+    });
     items.unshift({ label: "Продолжить игру", action: () => closeMenu() });
     return {
       id: "main",
@@ -1453,8 +1463,8 @@ export async function setup(ctx) {
   mobile.menu?.addEventListener("click", () => open ? closeMenu() : openMain());
   mobile.map?.addEventListener("click", openMap);
   mobile.squad?.addEventListener("click", () => open && screen?.id === "squad-hub" ? closeMenu() : openSquadMenu());
-  ui.resume.addEventListener("click", () => {
-    if (nowMs() < suppressMenuClickUntil) return;
+  ui.resume.addEventListener("click", (event) => {
+    if (event.detail > 0 && nowMs() < suppressMenuClickUntil) return;
     closeMenu();
   });
 
@@ -1505,7 +1515,9 @@ export async function setup(ctx) {
         // Keep the focused native control and avoid interrupting purchase speech.
         ui.title.textContent = screen.title;
       }
-      announce(`Куплено: ${p.itemName}. Осталось ${p.balance} долларов.` + (p.hint ? " " + p.hint : ""));
+      const title = p.free ? "Получено бесплатно. " + p.itemName + "." :
+        `Куплено: ${p.itemName}. Осталось ${p.balance} долларов.`;
+      announce(title + (p.hint ? " " + p.hint : ""));
       return;
     }
     if (packet?.event === "shop:purchase-failed" && p.entityId === network.playerId) {
@@ -1547,7 +1559,7 @@ export async function setup(ctx) {
     const dist = Math.hypot(touch.clientX - menuSwipeStart.x, touch.clientY - menuSwipeStart.y);
     if (dist >= 14) {
       menuSwipeStart.moved = true;
-      if (event.cancelable) event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
     }
   }, { passive: false });
   ui.section.addEventListener("touchend", (event) => {
@@ -1564,28 +1576,28 @@ export async function setup(ctx) {
     const absY = Math.abs(dy);
 
     if (dx >= 75 && absX >= absY) {
-      if (event.cancelable) event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
       suppressMenuClickUntil = now + 450;
       closeMenu();
     } else if (dx <= -60 && absX >= absY) {
-      if (event.cancelable) event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
       suppressMenuClickUntil = now + 450;
       goBack();
     } else if (dy <= -36 && absY > absX) {
-      if (event.cancelable) event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
       suppressMenuClickUntil = now + 450;
       move(-1);
     } else if (dy >= 36 && absY > absX) {
-      if (event.cancelable) event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
       suppressMenuClickUntil = now + 450;
       move(1);
     } else if (!swipe.moved && Math.hypot(dx, dy) <= 20 && duration <= 320) {
-      if (event.cancelable) event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
       suppressMenuClickUntil = now + 450;
       if (swipe.startedOnResume) closeMenu();
       else activate();
     } else if (swipe.moved) {
-      if (event.cancelable) event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
       suppressMenuClickUntil = now + 450;
     }
   }, { passive: false });
@@ -1733,6 +1745,8 @@ export async function setup(ctx) {
     openMap,
     openShop,
     openSquadMenu,
+    showChild(next) { if (open) show(next,{push:true}); },
+    back: goBack,
     registerEquipment(id, menu) {
       equipmentMenus.set(id, menu);
       return () => {

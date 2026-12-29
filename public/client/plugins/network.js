@@ -69,6 +69,7 @@ export async function setup(ctx) {
   let desiredRoom = null;
   let desiredMode = "tdm";
   let desiredTutorial = false;
+  let desiredMods = false;
   let enemyAiMode = (() => {
     try { return normalizeEnemyAiMode(localStorage.getItem(ENEMY_AI_MODE_KEY)); }
     catch { return "standard"; }
@@ -199,7 +200,7 @@ export async function setup(ctx) {
     const mode = desiredMode;
     const tutorial = desiredTutorial;
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${protocol}//${location.host}/api/play?room=${encodeURIComponent(room)}&mode=${encodeURIComponent(mode)}&player=${encodeURIComponent(sessionId)}&tutorial=${tutorial ? "1" : "0"}&enemyAi=${encodeURIComponent(enemyAiMode)}&snapshotProtocol=delta-v1`;
+    const url = `${protocol}//${location.host}/api/play?room=${encodeURIComponent(room)}&mode=${encodeURIComponent(mode)}&player=${encodeURIComponent(sessionId)}&tutorial=${tutorial ? "1" : "0"}&enemyAi=${encodeURIComponent(enemyAiMode)}&snapshotProtocol=delta-v1${desiredMods ? "&mods=1" : ""}`;
     let ws;
     try {
       ws = new WebSocket(url);
@@ -269,6 +270,12 @@ export async function setup(ctx) {
         frameStats.snapshots += 1;
       }
       if (data.type === "welcome") {
+        if (Boolean(data.mods) !== desiredMods) {
+          disconnect();
+          ctx.events.emit("network:error", {message:"Сервер выбрал другие правила. Обновите игру."});
+          ctx.events.emit("network:disconnected", {code:1000, willReconnect:false});
+          return;
+        }
         const wasReconnect = reconnectAttempt > 0 || data.resumed === true;
         playerId = data.playerId;
         desiredMode = normalizeMode(data.mode ?? mode);
@@ -353,10 +360,11 @@ export async function setup(ctx) {
     });
   }
 
-  function connect(room = "public", { mode = "tdm", tutorial = false } = {}) {
+  function connect(room = "public", { mode = "tdm", tutorial = false, mods = false } = {}) {
     desiredRoom = room;
     desiredMode = normalizeMode(mode);
     desiredTutorial = Boolean(tutorial);
+    desiredMods = !tutorial && mods === true;
     roomRedirectCount = 0;
     clearReconnectTimer();
     openSocket();
@@ -394,6 +402,7 @@ export async function setup(ctx) {
     get sessionId() { return sessionId; },
     get room() { return desiredRoom; },
     get mode() { return desiredMode; },
+    get mods() { return desiredMods; },
     get tutorial() { return desiredTutorial; },
     get enemyAiMode() { return enemyAiMode; },
     get connected() { return socket?.readyState === WebSocket.OPEN; },

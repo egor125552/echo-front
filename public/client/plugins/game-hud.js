@@ -73,9 +73,7 @@ export async function setup(ctx) {
     if (mode) {
       mode.textContent = network.tutorial
         ? "Обучение"
-        : isBr
-          ? "Королевская битва"
-          : "Командный бой";
+        : (isBr ? "Королевская битва" : "Командный бой") + (network.mods ? " с модами" : "");
     }
     team.textContent = isBr
       ? (!network.tutorial && Number(self.team) >= 100_000 ? "Ваш отряд" : "каждый сам за себя")
@@ -191,7 +189,7 @@ export async function setup(ctx) {
       }
     }
     if (electroJumpButton || gestureElectroJumpButton) {
-      const isElectroSuit = Boolean(specialOps?.electroLukashenko);
+      const isElectroSuit = Boolean(specialOps?.canSuperJump ?? specialOps?.electroLukashenko);
       const phase = specialOps?.electroJumpPhase || "ready";
       const cdSec = Math.ceil((Number(specialOps?.electroJumpCooldownMs) || 0) / 1000);
       const fuelSec = Math.ceil((Number(specialOps?.electroJumpFuelMs) || 0) / 1000);
@@ -204,7 +202,7 @@ export async function setup(ctx) {
           ? (fuelSec > 0 ? `Удар / Вверх (${fuelSec}с)` : "УДАР ВНИЗ!")
           : (diving ? "Удар..." : (phase === "cooldown" && cdSec > 0 ? `Прыжок (${cdSec}с)` : "Суперпрыжок")));
       const fullLabel = rising
-        ? `Полёт вверх (${fuelSec} сек) — отпусти чтобы падать`
+        ? `Взлёт, ещё ${fuelSec} сек. Нажми для удара вниз`
         : (gliding
           ? (fuelSec > 0 ? `Падение: Удар вниз / Вверх (${fuelSec}с) / Парашют` : "УДАР ВНИЗ! (или Парашют)")
           : (diving ? "Падение с ударом..." : (phase === "cooldown" && cdSec > 0 ? `Суперпрыжок (${cdSec} сек)` : "Суперпрыжок Лукашенко (15с)")));

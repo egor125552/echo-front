@@ -33,6 +33,8 @@ function assertProbeSnapshot(snapshot, mode, playerId, label) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const mods = url.searchParams.get("mods") === "1" && url.searchParams.get("tutorial") !== "1";
+    const namespace = mods ? "mods:" : "";
     if (url.pathname === "/api/health") {
       return Response.json({
         ok: true,
@@ -51,7 +53,7 @@ export default {
       let game = null;
       let phase = "create-game";
       try {
-        game = await createEchoFrontGame({ mode });
+        game = await createEchoFrontGame({ mode, mods });
 
         const probePlayerId = crypto.randomUUID();
         phase = "connect-human";
@@ -100,7 +102,7 @@ export default {
     if (url.pathname === "/api/play-error") {
       const rawRoom = (url.searchParams.get("room") || "public").slice(0, 64);
       const mode = normalizeGameMode(url.searchParams.get("mode"));
-      const room = env.MATCH_ROOM.getByName(`${mode}:${rawRoom}`);
+      const room = env.MATCH_ROOM.getByName(`${namespace}${mode}:${rawRoom}`);
       return room.fetch(request);
     }
 
@@ -113,7 +115,7 @@ export default {
       }
       const rawRoom = (url.searchParams.get("room") || "public").slice(0, 64);
       const mode = normalizeGameMode(url.searchParams.get("mode"));
-      const room = env.MATCH_ROOM.getByName(`${mode}:${rawRoom}`);
+      const room = env.MATCH_ROOM.getByName(`${namespace}${mode}:${rawRoom}`);
       return room.fetch(request);
     }
 
@@ -209,11 +211,12 @@ export default {
     }
 
     if (url.pathname === "/api/br-lobby") {
-      const lobbyRoom = env.MATCH_ROOM.getByName("__br-lobby__");
+      const lobbyRoom = env.MATCH_ROOM.getByName(namespace + "__br-lobby__");
       const internalUrl = new URL("https://internal/internal/br-lobby");
       const player = url.searchParams.get("player");
       const exclude = url.searchParams.get("exclude");
       if (player) internalUrl.searchParams.set("player", player.slice(0, 80));
+      if (mods) internalUrl.searchParams.set("mods", "1");
       if (exclude) internalUrl.searchParams.set("exclude", exclude.slice(0, 64));
       return lobbyRoom.fetch(new Request(internalUrl.toString()));
     }
@@ -224,7 +227,7 @@ export default {
       }
       const rawRoom = (url.searchParams.get("room") || "public").slice(0, 64);
       const mode = normalizeGameMode(url.searchParams.get("mode"));
-      const room = env.MATCH_ROOM.getByName(`${mode}:${rawRoom}`);
+      const room = env.MATCH_ROOM.getByName(`${namespace}${mode}:${rawRoom}`);
       return room.fetch(request);
     }
 

@@ -91,10 +91,13 @@ export class MatchRoom extends DurableObject {
       const tutorial = sockets.some((socket) => {
         try { return socket.deserializeAttachment()?.tutorial === true; } catch { return false; }
       });
+      const mods = sockets.some(ws => {
+        try { return ws.deserializeAttachment()?.mods === true; } catch { return false; }
+      });
       const enemyAi = sockets.some((socket) => {
         try { return normalizeEnemyAiMode(socket.deserializeAttachment()?.enemyAi) === "ai"; } catch { return false; }
       }) ? "ai" : "standard";
-      await this.ensureGame(mode, { tutorial });
+      await this.ensureGame(mode, { tutorial, mods });
       await this.syncAiBudgetState();
       this.applyEnemyAiMode(enemyAi);
       for (const ws of sockets) {
@@ -168,19 +171,20 @@ export class MatchRoom extends DurableObject {
     }, { headers: { "Cache-Control": "no-store" } });
   }
 
-  async ensureGame(mode = "tdm", { tutorial = false } = {}) {
+  async ensureGame(mode = "tdm", { tutorial = false, mods = false } = {}) {
     const normalized = normalizeGameMode(mode);
     const training = Boolean(tutorial);
     if (this.game && this.mode !== normalized) {
       throw new Error(`Match room mode mismatch: ${this.mode} vs ${normalized}`);
     }
+    if (this.game && this.game.mods !== mods) throw new Error("Match rules mismatch");
     if (this.game && this.tutorial !== training) {
       throw new Error(`Match room tutorial mismatch: ${this.tutorial} vs ${training}`);
     }
     if (!this.game) {
       this.mode = normalized;
       this.tutorial = training;
-      this.game = await createEchoFrontGame({ mode: normalized, tutorial: training });
+      this.game = await createEchoFrontGame({ mode: normalized, tutorial: training, mods });
       this.lastStepAt = Date.now();
       this.lastSnapshotAt = 0;
       this.diagnosticsStats = freshDiagnosticsStats();
@@ -193,7 +197,7 @@ export class MatchRoom extends DurableObject {
     return this.game;
   }
 
-  async resetGame(mode = "tdm", { tutorial = false } = {}) {
+  async resetGame(mode = "tdm", { tutorial = false, mods = false } = {}) {
     this.stopGameLoop();
     if (this.game) {
       try { await this.game.host.stop(); } catch {}
@@ -210,7 +214,7 @@ export class MatchRoom extends DurableObject {
     this.diagnosticsStats = freshDiagnosticsStats();
     this.inputSamples = [];
     this.clearRuntimeError();
-    return this.ensureGame(mode, { tutorial });
+    return this.ensureGame(mode, { tutorial, mods });
   }
 
   aiDecisionsService() {
@@ -335,12 +339,12 @@ export class MatchRoom extends DurableObject {
     }
   }
 
-  async checkBattleRoyaleRoomJoinable(roomName, playerId = null) {
+  async checkBattleRoyaleRoomJoinable(roomName, playerId = null, mods = false) {
     if (!this.env?.MATCH_ROOM?.getByName) {
       return { joinable: true, reason: "no-namespace" };
     }
     try {
-      const target = this.env.MATCH_ROOM.getByName(`battle-royale:${roomName}`);
+      const target = this.env.MATCH_ROOM.getByName(`${mods ? "mods:" : ""}battle-royale:${roomName}`);
       const url = new URL("https://internal/internal/br-join-status");
       if (playerId) url.searchParams.set("player", playerId);
       const res = await target.fetch(new Request(url.toString()));
@@ -351,7 +355,7 @@ export class MatchRoom extends DurableObject {
     }
   }
 
-  resolveBattleRoyaleLobby({ playerId = null, excludeRoom = null } = {}) {
+  resolveBattleRoyaleLobby({ playerId = null, mods = false, excludeRoom = null } = {}) {
     const task = this.brLobbyLock.then(async () => {
       const state = await this.readBrLobbyState();
       let dirty = false;
@@ -364,7 +368,7 @@ export class MatchRoom extends DurableObject {
 
       let lastReason = "empty";
       for (let attempt = 0; attempt < 6; attempt += 1) {
-        const status = await this.checkBattleRoyaleRoomJoinable(state.currentRoom, playerId);
+        const status = await this.checkBattleRoyaleRoomJoinable(state.currentRoom, playerId, mods);
         lastReason = status?.reason ?? "unknown";
         if (status?.joinable) {
           if (dirty) {
@@ -399,8 +403,9 @@ export class MatchRoom extends DurableObject {
   async resolveSuggestedBattleRoyaleRoom(currentRoom, playerId = null) {
     if (isPublicMatchRoom(currentRoom) && this.env?.MATCH_ROOM?.getByName) {
       try {
-        const lobbyRoom = this.env.MATCH_ROOM.getByName("__br-lobby__");
+        const lobbyRoom = this.env.MATCH_ROOM.getByName(this.game?.mods ? "mods:__br-lobby__" : "__br-lobby__");
         const url = new URL("https://internal/internal/br-lobby/advance");
+        if (this.game?.mods) url.searchParams.set("mods", "1");
         url.searchParams.set("exclude", String(currentRoom));
         if (playerId) url.searchParams.set("player", playerId);
         const res = await lobbyRoom.fetch(new Request(url.toString(), { method: "POST" }));
@@ -588,6 +593,7 @@ export class MatchRoom extends DurableObject {
       const excludeRoom = requestUrl.searchParams.get("exclude");
       const result = await this.resolveBattleRoyaleLobby({
         playerId: queryPlayerId,
+        mods: requestUrl.searchParams.get("mods") === "1",
         excludeRoom,
       });
       return Response.json(result, { headers: { "Cache-Control": "no-store" } });
@@ -663,6 +669,7 @@ export class MatchRoom extends DurableObject {
     const tutorial = requestUrl.searchParams.get("tutorial") === "1";
     const enemyAi = normalizeEnemyAiMode(requestUrl.searchParams.get("enemyAi"));
     const snapshotProtocol = requestUrl.searchParams.get("snapshotProtocol") === "delta-v1" ? "delta-v1" : null;
+    const mods = !tutorial && requestUrl.searchParams.get("mods") === "1";
     const requestedRoomName = (requestUrl.searchParams.get("room") || this.roomName || "public").slice(0, 64);
     this.roomName = requestedRoomName;
     let phase = "delete-alarm";
@@ -671,7 +678,7 @@ export class MatchRoom extends DurableObject {
     try {
       await this.ctx.storage.deleteAlarm();
       phase = "ensure-game";
-      await this.ensureGame(mode, { tutorial });
+      await this.ensureGame(mode, { tutorial, mods });
       await this.syncAiBudgetState();
       this.applyEnemyAiMode(enemyAi);
       this.hotReconnectUntil = 0;
@@ -697,7 +704,7 @@ export class MatchRoom extends DurableObject {
         });
         if (recovery === "reset-room") {
           phase = "reset-stale-game";
-          await this.resetGame(mode, { tutorial });
+          await this.resetGame(mode, { tutorial, mods });
           await this.syncAiBudgetState();
           this.applyEnemyAiMode(enemyAi);
           this.hotReconnectUntil = 0;
@@ -711,7 +718,7 @@ export class MatchRoom extends DurableObject {
           const client = pair[0];
           server = pair[1];
           this.ctx.acceptWebSocket(server);
-          server.serializeAttachment({ redirected: true, playerId, mode, tutorial });
+          server.serializeAttachment({ redirected: true, playerId, mode, tutorial, mods });
           server.send(JSON.stringify({
             type: "room-busy",
             reason: "battle-royale-in-progress",
@@ -730,7 +737,7 @@ export class MatchRoom extends DurableObject {
       const client = pair[0];
       server = pair[1];
       this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({ playerId, mode, tutorial, enemyAi, snapshotProtocol });
+      server.serializeAttachment({ playerId, mode, tutorial, mods, enemyAi, snapshotProtocol });
 
       phase = "initial-snapshot";
       const initialSnapshot = typeof this.game.api.snapshotFor === "function"
@@ -742,7 +749,7 @@ export class MatchRoom extends DurableObject {
         playerId,
         team: joined.team,
         mode,
-        tutorial,
+        tutorial, mods,
         resumed: Boolean(joined.resumed),
         snapshot: initialSnapshot,
       }));
@@ -777,9 +784,10 @@ export class MatchRoom extends DurableObject {
     if (attachment?.redirected) return;
     const mode = attachment?.mode ?? "tdm";
     const tutorial = attachment?.tutorial === true;
+    const mods = attachment?.mods === true;
     const playerId = attachment?.playerId ?? null;
     try {
-      await this.ensureGame(mode, { tutorial });
+      await this.ensureGame(mode, { tutorial, mods });
       let data;
       try { data = JSON.parse(message); } catch { return; }
       if (!playerId) return;

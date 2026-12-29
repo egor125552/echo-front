@@ -59,28 +59,6 @@ test("snapshot-delta recursively diffs nested id-bearing objects and crate array
   assert.deepEqual(d2.snapshot, snap2);
 });
 
-test("developer-settings omits unchanged catalog across steady ticks and resends on reconnect", async () => {
-  const game = await createEchoFrontGame({ mode: "battle-royale" });
-  const api = game.api;
-  const playerId = "dev-test-player";
-  api.connectHuman(playerId, { name: "DevTester" });
-
-  let now = 1_700_000_000_000;
-  const s1 = api.snapshotFor(playerId, now);
-  assert.ok(s1.developerSettings?.catalog && typeof s1.developerSettings.catalog === "object");
-
-  // Advance 12 seconds without revision change: catalog must NOT be resent.
-  now += 12_000;
-  const s2 = api.snapshotFor(playerId, now);
-  assert.equal(s2.developerSettings?.catalog, undefined);
-
-  // Reconnect the same player: catalog MUST be sent again.
-  api.connectHuman(playerId, { name: "DevTester" });
-  now += 50;
-  const s3 = api.snapshotFor(playerId, now);
-  assert.ok(s3.developerSettings?.catalog && typeof s3.developerSettings.catalog === "object");
-});
-
 test("rapier-physics support fast-path matches Rapier raycast and isOpenSky guards boundaries and dynamic bodies", async () => {
   const game = await createEchoFrontGame({ mode: "battle-royale" });
   const physics = game.host.services.get("physics");

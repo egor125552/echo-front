@@ -455,7 +455,7 @@ export async function setup(ctx) {
   }, { capture: true, passive: false });
 
   ctx.events.on("game:snapshot", (snapshot) => {
-    electroSuitActive = Boolean(snapshot?.specialOps?.electroLukashenko);
+    electroSuitActive = Boolean(snapshot?.specialOps?.canSuperJump ?? snapshot?.specialOps?.electroLukashenko);
     const phase = snapshot?.specialOps?.electroJumpPhase || "ready";
     electroJumpPhase = phase;
     electroJumpAirborne = phase === "rising" || phase === "gliding";

@@ -373,7 +373,7 @@ export async function setup(ctx) {
       return;
     }
 
-    const isElectroSuit = Boolean(latestSpecialOps?.electroLukashenko);
+    const isElectroSuit = Boolean(latestSpecialOps?.canSuperJump ?? latestSpecialOps?.electroLukashenko);
     const electroPhase = latestSpecialOps?.electroJumpPhase || "ready";
     const electroAirborne = electroPhase === "rising" || electroPhase === "gliding";
     const electroFuelMs = Number(latestSpecialOps?.electroJumpFuelMs) || 0;

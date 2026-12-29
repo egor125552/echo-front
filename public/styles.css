@@ -73,6 +73,8 @@ button {
   cursor: pointer;
 }
 
+button[hidden] { display: none !important; }
+
 button:disabled {
   cursor: wait;
   opacity: 0.55;
@@ -99,7 +101,7 @@ summary {
 
 .mode-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.7rem;
   margin-top: 1rem;
 }

@@ -1,3 +1,4 @@
+import * as matchMods from "../plugins/match-mods/server.js";
 import { PluginHost } from "../core/plugin-host.js";
 import { echoFrontPreset, echoFrontTutorialPreset } from "../presets/echo-front.js";
 import { battleRoyalePreset, battleRoyaleTutorialPreset } from "../presets/battle-royale.js";
@@ -71,13 +72,14 @@ export function normalizeGameMode(value) {
   return value === "battle-royale" || value === "br" ? "battle-royale" : "tdm";
 }
 
-export async function createEchoFrontGame({ mode = "tdm", tutorial = false } = {}) {
+export async function createEchoFrontGame({ mode = "tdm", tutorial = false, mods = false } = {}) {
   const normalizedMode = normalizeGameMode(mode);
   const training = Boolean(tutorial);
   const preset = normalizedMode === "battle-royale"
     ? (training ? battleRoyaleTutorialPreset : battleRoyalePreset)
     : (training ? echoFrontTutorialPreset : echoFrontPreset);
-  const host = await new PluginHost({ plugins: preset }).start();
+  const modded = mods === true && !training;
+  const host = await new PluginHost({ plugins: modded ? [...preset, matchMods] : preset }).start();
   const tutorialService = training
     ? host.services.get(normalizedMode === "battle-royale" ? "battle-royale-tutorial" : "tutorial-session")
     : null;
@@ -91,6 +93,7 @@ export async function createEchoFrontGame({ mode = "tdm", tutorial = false } = {
   const game = {
     mode: normalizedMode,
     tutorial: training,
+    mods: modded,
     host,
     api: host.services.get("match-api"),
     drainEvents() {

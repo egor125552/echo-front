@@ -304,7 +304,24 @@ export async function setup(ctx) {
     return true;
   }
 
-  function buy(buyerId, request = {}, now = Date.now()) {
+  function catalog(playerId) {
+    const prices = describeFor(playerId).prices;
+    const names = { buyback:"Вернуть напарника", fastStimulant:"Усиленный стимулятор",
+      turboStimulant:"Турбостимулятор", armorPlates:"Бронепластины", marksman:"Винтовка",
+      sniper:"Снайперская винтовка", cannon:"Пушка Смертонос", juggernautDrop:"Джаггернаут",
+      mines:"Мины", miniNuke:"Мини-ядерка", electroDrop:"Электрический Лукашенко",
+      bountyContract:"Контракт на охоту" };
+    return [
+      ...Array.from(offers.values(), ({id,name}) => ({id,name})),
+      ...Object.keys(prices).map(key => ({
+        id:key.replace(/[A-Z]/g, c => "-" + c.toLowerCase()), name:names[key] ?? key,
+      })),
+    ];
+  }
+
+  // This parameter is supplied only by the optional server plugin. Never
+  // accept a delivery point, a price or a waiver from a purchase message.
+  function buy(buyerId, request = {}, now = Date.now(), delivery = null) {
     const buyer = entities.get(buyerId);
     const transform = ctx.components.get(buyerId, "Transform");
     if (!buyer?.alive || !transform || injury.isDowned(buyerId)) {
@@ -328,6 +345,7 @@ export async function setup(ctx) {
     } else {
       shop = nearestShop(transform, SHOP_INTERACTION_RANGE + 1.4)?.shop ?? null;
     }
+    if (delivery) shop = { ...delivery, id:"mods", name:"Меню модов" };
     if (!shop) {
       ctx.events.emit("shop:purchase-failed", {
         entityId: buyerId,
@@ -339,7 +357,10 @@ export async function setup(ctx) {
     }
 
     const itemId = String(request.itemId ?? "").trim();
-    const cash = balanceOf(buyerId);
+    const cash = delivery ? Infinity : balanceOf(buyerId);
+    const pay = cost => Boolean(delivery) || spendCash(buyerId, cost);
+    const reportPurchase = payload => ctx.events.emit("shop:purchased", delivery
+      ? {...payload, cost:0, free:true} : payload);
 
     const offer = offers.get(itemId);
     if (offer) {
@@ -351,8 +372,8 @@ export async function setup(ctx) {
         });
         return { ok: false, reason: failure, required: cost, balance: cash };
       }
-      spendCash(buyerId, cost);
-      ctx.events.emit("shop:purchased", {
+      pay(cost);
+      reportPurchase({
         entityId: buyerId, itemId, itemName: name, hint: offer.hint, cost, balance: balanceOf(buyerId),
         shopId: shop.id, shopName: shop.name, now,
       });
@@ -379,9 +400,9 @@ export async function setup(ctx) {
         });
         return { ok: false, reason: "insufficient-funds", required: BUYBACK_COST, balance: cash };
       }
-      if (!spendCash(buyerId, BUYBACK_COST)) return { ok: false, reason: "insufficient-funds" };
+      if (!pay(BUYBACK_COST)) return { ok: false, reason: "insufficient-funds" };
       redeployTeammate(buyerId, target.id, shop, now);
-      ctx.events.emit("shop:purchased", {
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: `Выкуп напарника (${target.name ?? target.id})`,
@@ -413,8 +434,8 @@ export async function setup(ctx) {
         ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "capacity-full", now });
         return { ok: false, reason: "capacity-full" };
       }
-      spendCash(buyerId, FAST_STIM_COST);
-      ctx.events.emit("shop:purchased", {
+      pay(FAST_STIM_COST);
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: "Усиленный стимулятор (1 сек)",
@@ -456,8 +477,8 @@ export async function setup(ctx) {
         ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "capacity-full", now });
         return { ok: false, reason: "capacity-full" };
       }
-      spendCash(buyerId, TURBO_STIM_COST);
-      ctx.events.emit("shop:purchased", {
+      pay(TURBO_STIM_COST);
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: `Усиленный стимулятор турбо (${TURBO_HEALTH_TARGET} HP)`,
@@ -490,8 +511,8 @@ export async function setup(ctx) {
         ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "capacity-full", now });
         return { ok: false, reason: "capacity-full" };
       }
-      spendCash(buyerId, ARMOR_PLATES_COST);
-      ctx.events.emit("shop:purchased", {
+      pay(ARMOR_PLATES_COST);
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: "Комплект бронепластин",
@@ -531,8 +552,8 @@ export async function setup(ctx) {
         ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "capacity-full", now });
         return { ok: false, reason: "capacity-full" };
       }
-      spendCash(buyerId, cost);
-      ctx.events.emit("shop:purchased", {
+      pay(cost);
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: alreadyOwned ? ammoTitle : baseTitle,
@@ -557,7 +578,7 @@ export async function setup(ctx) {
         });
         return { ok: false, reason: "insufficient-funds", required: CANNON_COST, balance: cash };
       }
-      spendCash(buyerId, CANNON_COST);
+      pay(CANNON_COST);
       const alreadyOwned = Boolean(weapons.has?.(buyerId, "cannon"));
       let itemName = "Эксклюзивная пушка «Смертонос» (700 м, 5 режимов)";
       if (alreadyOwned) {
@@ -567,7 +588,7 @@ export async function setup(ctx) {
         weapons.grant(buyerId, "cannon");
         weapons.selectById?.(buyerId, "cannon");
       }
-      ctx.events.emit("shop:purchased", {
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName,
@@ -592,7 +613,7 @@ export async function setup(ctx) {
         targetName,
         startedAt: now,
       });
-      ctx.events.emit("shop:purchased", {
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: `Контракт «Охота за головами» (${targetName})`,
@@ -624,17 +645,18 @@ export async function setup(ctx) {
         ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "unavailable", now });
         return { ok: false, reason: "unavailable" };
       }
-      spendCash(buyerId, JUGGERNAUT_DROP_COST);
-      const dropX = finite(shop.x) + (finite(transform.x) >= finite(shop.x) ? 14 : -14);
-      const dropZ = finite(shop.z) + (finite(transform.z) >= finite(shop.z) ? 14 : -14);
+      pay(JUGGERNAUT_DROP_COST);
+      const dropX = delivery?.x ?? finite(shop.x) + (finite(transform.x) >= finite(shop.x) ? 14 : -14);
+      const dropZ = delivery?.z ?? finite(shop.z) + (finite(transform.z) >= finite(shop.z) ? 14 : -14);
       const crate = crateGenerator.spawnJuggernautDrop({
         x: dropX,
         z: dropZ,
+        ...(delivery ? {altitude:0, floor:delivery.y} : {}),
         nearEntityId: buyerId,
         now,
         reason: "shop-purchase",
       });
-      ctx.events.emit("shop:purchased", {
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: "Сброс груза «Джаггернаут»",
@@ -668,8 +690,8 @@ export async function setup(ctx) {
         ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "capacity-full", now });
         return { ok: false, reason: "capacity-full" };
       }
-      spendCash(buyerId, MINES_COST);
-      ctx.events.emit("shop:purchased", {
+      pay(MINES_COST);
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: `Мины (+${added} шт.)`,
@@ -701,8 +723,8 @@ export async function setup(ctx) {
         ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "capacity-full", now });
         return { ok: false, reason: "capacity-full" };
       }
-      spendCash(buyerId, MINI_NUKE_COST);
-      ctx.events.emit("shop:purchased", {
+      pay(MINI_NUKE_COST);
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: `Мини-ядерка (+${added} ударов)`,
@@ -733,17 +755,18 @@ export async function setup(ctx) {
         ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "unavailable", now });
         return { ok: false, reason: "unavailable" };
       }
-      spendCash(buyerId, ELECTRO_DROP_COST);
-      const dropX = finite(shop.x) + (finite(transform.x) >= finite(shop.x) ? 14 : -14);
-      const dropZ = finite(shop.z) + (finite(transform.z) >= finite(shop.z) ? 14 : -14);
+      pay(ELECTRO_DROP_COST);
+      const dropX = delivery?.x ?? finite(shop.x) + (finite(transform.x) >= finite(shop.x) ? 14 : -14);
+      const dropZ = delivery?.z ?? finite(shop.z) + (finite(transform.z) >= finite(shop.z) ? 14 : -14);
       const crate = crateGenerator.spawnElectroLukashenkoDrop({
         x: dropX,
         z: dropZ,
+        ...(delivery ? {altitude:0, floor:delivery.y} : {}),
         nearEntityId: buyerId,
         now,
         reason: "shop-purchase",
       });
-      ctx.events.emit("shop:purchased", {
+      reportPurchase({
         entityId: buyerId,
         itemId,
         itemName: "Сброс груза «Электрический Лукашенко»",
@@ -1083,13 +1106,15 @@ export async function setup(ctx) {
   ctx.services.provide("shop", {
     stations: shopsList,
     registerOffer,
+    catalog,
+    deliver: (id, itemId, targetId, point, now) => buy(id, {itemId,targetId}, now, point),
     nearestShop,
     balanceOf,
     grantCash,
     spendCash,
     deadTeammatesFor,
     redeployTeammate,
-    buy,
+    buy: (id, request, now) => buy(id, request, now),
     describeFor,
     constants: {
       BUYBACK_COST,

@@ -105,7 +105,9 @@ export async function setup(ctx) {
         (a.scan ? ". Сканер, врагов " + a.contacts : "") + ". " + a.path + ". Бомба " + a.bombName +
         (a.readyIn ? ", через " + a.readyIn + " секунд." : "."));
     }
-    if (!w.available(id)) return say("Пульт доступен на земле, вне машины и в строю.");
+    const flying = w.airborne(id) && s.form;
+    if (flying && ["form","toggle"].includes(key)) return say("Сменить форму можно после приземления.");
+    if (!w.available(id, flying)) return say("Пульт доступен на земле, вне машины и в строю.");
     if (key === "charge") {
       if (!s.cells) return say("Подзарядок нет. В магазине одна стоит 500 долларов.");
       if (s.charge >= 99.5) return say("Заряд полный.");
@@ -143,7 +145,7 @@ export async function setup(ctx) {
       s.form = s.form === "hero" ? "vehicle" : "hero";
       s.speed = 0;
       w.sound(id,s.form === "hero" ? "hero" : "deploy",w.pos(id));
-      say(formName[s.form]+(s.form === "hero" ? ". "+describe(id,now).path : ""));
+      say(formName[s.form]+(s.form === "hero" ? ". "+describe(id,now).path+". Доступен суперпрыжок." : ""));
     } else if (key === "path") {
       s.destroy = !s.destroy;
       w.sound(id,"confirm");
@@ -169,7 +171,13 @@ export async function setup(ctx) {
     s.lastTick = now;
     if (s.rechargeAt && now >= s.rechargeAt) charge(id,s,now);
     if (!s.form) return;
-    if (!w.available(id)) { pack(s); return; }
+    if (w.ragdoll.isActive(id) && !w.injury.isDowned(id)) {
+      s.speed=0;
+      systems.unlock(s);
+      return;
+    }
+    if (!w.available(id,true)) { pack(s); return; }
+    if (w.airborne(id)) s.speed = 0;
     s.charge -= elapsed*(.55 + (s.speed > 0 ? (s.form === "hero" ? 2 : 1) : 0) + (s.scan ? 1 : 0) + (s.aim ? .45 : 0));
     if (s.charge > 0) systems.tick(id,s,now);
     if (s.charge <= 0) empty(id,s,now);
@@ -207,7 +215,7 @@ export async function setup(ctx) {
   }
   const suspendHuman = match.suspendHuman.bind(match);
   match.suspendHuman = id => { suspend(id); return suspendHuman(id); };
-  for (const name of ["vehicle:entered","vehicle:passenger-entered","injury:downed","ragdoll:started","parachute:launched"]) {
+  for (const name of ["vehicle:entered","vehicle:passenger-entered","injury:downed"]) {
     ctx.events.on(name,({entityId})=>suspend(entityId));
   }
   for (const name of ["entity:removed","entity:died"]) ctx.events.on(name,({entityId})=>{
@@ -215,5 +223,5 @@ export async function setup(ctx) {
     rockets.clear(entityId);
   });
   ctx.events.on("battle-royale:ended",()=>{states.clear();rockets.reset();});
-  ctx.services.provide("remote-vehicle",{describe});
+  ctx.services.provide("remote-vehicle",{describe, superJump: id => states.get(id)?.form === "hero"});
 }

@@ -1814,17 +1814,25 @@ export async function setup(ctx) {
     return Boolean(launched);
   }
 
+  // Jump access is separate from the suit's health, rifle and internal stim.
+  function canSuperJump(entityId) {
+    if (electroJumpStates.has(entityId)) return true;
+    if (ctx.components.get(entityId, "Parachute")?.airborne || vehicles?.isPassenger?.(entityId)) return false;
+    return Boolean(entities.get(entityId)?.electroLukashenko ||
+      (ctx.services.has("remote-vehicle") && ctx.services.get("remote-vehicle").superJump(entityId)));
+  }
+
   function handleElectroJumpAction(entityId, now = Date.now(), botTargetPos = null) {
     const entity = entities.get(entityId);
     const pos = ctx.components.get(entityId, "Transform");
     if (!entity?.alive || !pos || injury?.isDowned?.(entityId) || vehicles?.isDriving?.(entityId)) {
       return false;
     }
-    if (!entity.electroLukashenko) {
+    if (!canSuperJump(entityId)) {
       if (!entity.bot) {
         ctx.events.emit("special:info", {
           entityId,
-          text: "Суперпрыжок с ударной волной доступен только в костюме «Электрический Лукашенко».",
+          text: "Для суперпрыжка нужен электрический костюм или форма сверхчеловека на земле.",
           now,
         });
       }
@@ -3156,6 +3164,7 @@ export async function setup(ctx) {
         label: mode.label,
         shortLabel: mode.shortLabel,
       },
+      canSuperJump: canSuperJump(playerId),
       electroJumpPhase: electroJumpPhaseOf(playerId, tNow),
       electroJumpCooldownMs: electroJumpCooldownRemainingMs(playerId, tNow),
       electroJumpFuelMs: electroJumpStates.has(playerId)
