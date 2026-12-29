@@ -387,13 +387,13 @@ export async function setup(ctx) {
     if (touchSettings) {
       const touchIndex = items.length;
       items.push({
-        label: `Сенсорное управление: ${touchMode === "gestures" ? "Жесты на весь экран" : "Кнопки"}`,
+        label: `Сенсорное управление: ${touchMode === "visual" ? "Сенсорный бой в 3D" : touchMode === "gestures" ? "Жесты на весь экран" : "Кнопки"}`,
         action: () => {
-          const next = touchSettings.mode === "gestures" ? "buttons" : "gestures";
+          const next = {buttons:"gestures", gestures:"visual", visual:"buttons"}[touchSettings.mode];
           touchSettings.setMode(next);
           refreshSettings(
             touchIndex,
-            next === "gestures" ? "Включены жесты на весь экран." : "Включено управление кнопками.",
+            next === "visual" ? "Включён сенсорный бой в 3D." : next === "gestures" ? "Включены жесты на весь экран." : "Включено управление кнопками.",
           );
         },
       });

@@ -49,6 +49,7 @@ import * as vehicleAnnouncer from "../plugins/battle-royale-vehicle-announcer.js
 import * as matchMods from "../plugins/match-mods.js";
 import * as remoteVehicle from "../plugins/remote-vehicle.js";
 
+import * as visualTouch from "../plugins/world/touch.js";
 import * as visualWorld from "../plugins/world/view.js";
 
 export const echoFrontClientPreset = [
@@ -103,4 +104,5 @@ export const echoFrontClientPreset = [
   remoteVehicle,
   matchMods,
   visualWorld,
+  visualTouch,
 ];

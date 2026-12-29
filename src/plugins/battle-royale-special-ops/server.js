@@ -289,9 +289,9 @@ export async function setup(ctx) {
     }
   });
 
-  ctx.events.on("entity:respawned", ({ entityId }) => {
+  ctx.events.on("entity:respawned", ({ entityId, keepEquipment }) => {
     if (!entityId) return;
-    mineCounts.set(entityId, Math.max(mineCounts.get(entityId) ?? 0, LANDMINE_CONFIG.startingCount));
+    if (!keepEquipment) mineCounts.set(entityId, Math.max(mineCounts.get(entityId) ?? 0, LANDMINE_CONFIG.startingCount));
     electroJumpStates.delete(entityId);
     cannonCharges.delete(entityId);
     const ent = entities.get(entityId);

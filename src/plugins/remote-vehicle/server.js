@@ -218,7 +218,11 @@ export async function setup(ctx) {
   for (const name of ["vehicle:entered","vehicle:passenger-entered","injury:downed"]) {
     ctx.events.on(name,({entityId})=>suspend(entityId));
   }
-  for (const name of ["entity:removed","entity:died"]) ctx.events.on(name,({entityId})=>{
+  ctx.events.on("entity:died", ({entityId})=>{
+    suspend(entityId);
+    rockets.clear(entityId);
+  });
+  ctx.events.on("entity:removed",({entityId})=>{
     states.delete(entityId);
     rockets.clear(entityId);
   });

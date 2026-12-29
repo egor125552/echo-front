@@ -226,6 +226,7 @@ function showFirstRunRecommendation() {
 }
 
 showFirstRunRecommendation();
+setButtonsDisabled(false);
 
 let diagnosisPromise = null;
 let lastNetworkFailure = null;

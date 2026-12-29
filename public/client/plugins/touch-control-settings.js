@@ -7,7 +7,7 @@ export const TOUCH_MODE_KEY = "echo-front.touch-control-mode";
 export const DEFAULT_TOUCH_MODE = "buttons";
 
 export function normalizeTouchMode(value) {
-  return value === "gestures" ? "gestures" : "buttons";
+  return value === "gestures" || value === "visual" ? value : "buttons";
 }
 
 export async function setup(ctx) {
@@ -20,7 +20,9 @@ export async function setup(ctx) {
   function sync() {
     if (picker) picker.value = mode;
     document.documentElement.dataset.touchMode = mode;
-    if (hint) hint.textContent = mode === "buttons"
+    if (hint) hint.textContent = mode === "visual"
+      ? "Сенсорный бой в 3D. Стик слева, обзор свайпом, огонь с удержанием. Для VoiceOver выберите Кнопки."
+      : mode === "buttons"
       ? "Кнопки включены. Со скринридером (VoiceOver, TalkBack, NVDA и др.) активация кнопки включает и выключает движение. Прокрутка страницы работает как обычно."
       : "Жесты включены. Обязательно выключите VoiceOver, TalkBack или другой сенсорный скринридер, потому что скринридер перехватывает касания двумя и тремя пальцами (перезарядку, огонь и другие жесты). Если играете со скринридером, выберите режим Кнопки.";
   }

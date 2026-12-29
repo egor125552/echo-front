@@ -94,7 +94,7 @@ export async function setup(ctx) {
       const deadCount=Array.isArray(latest.mods.deadPlayers) ? latest.mods.deadPlayers.length : 0;
       return {id:"mods",title:"Меню модов",items:[
         item(autoOn ? "Автоматическое возрождение: Включено" : "Автоматическое возрождение: Выключено",()=>send("toggle-auto-respawn")),
-        item(deadCount > 0 ? `Вернуть игроков (${deadCount})` : "Вернуть игроков",revivePlayers),
+        item(deadCount > 1 ? `Вернуть игроков (${deadCount})` : "Вернуть игрока",revivePlayers),
         ...(latest.mods.following ? [item("Остановить следование за игроком "+latest.mods.following,()=>send("stop"))] : []),
         ...latest.mods.nearby.map(d=>item("Подобрать. "+d.name,()=>send("pickup",{key:d.id}))),
         item(net.mode==="battle-royale" ? "Всё из магазина бесплатно" : "Оружие и броня бесплатно",supplies),

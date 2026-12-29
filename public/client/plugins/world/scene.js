@@ -56,8 +56,32 @@ export function world(box,canvas,layout){
     camera.updateProjectionMatrix();
     return true;
   }
-  function follow(e,v,view,dt){
+  function follow(e,v,view,dt,look){
     const base=vec(v||e),air=e.parachute?.airborne;
+    const fov=(width<height?73:58)*(look?.zoom?.53:1);
+    if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
+    scene.fog.density=br?.00085:.003;
+    sun.position.copy(base).add(V(-22,30,-25));sun.target.position.copy(base);
+    if(look){
+      const yaw=v?v.angle+look.orbit:(look.yaw??e.angle??0), pitch=look.pitch;
+      const forward=V(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
+      const origin=base.clone();
+      origin.y+=v?.9:e.downed?.46:e.crouching?.92:1.16;
+      const distance=v?7:look.zoom?.66:air?5.4:3.74;
+      const offset=forward.clone().multiplyScalar(-distance);
+      const shoulder=width<height?.69:1.09;
+      if(!look.zoom&&!v)offset.add(V(shoulder*Math.cos(yaw),.46,shoulder*Math.sin(yaw)));
+      if(v)offset.y+=1.17;
+      const length=offset.length();
+      offset.normalize();
+      let free=map.trace(origin,offset,length+.15)-.15;
+      if(offset.y<0 && origin.y>0)free=Math.min(free,(origin.y-.17)/-offset.y);
+      camera.position.copy(origin).addScaledVector(offset,Math.max(0,free));
+      camera.lookAt(origin.addScaledVector(forward,25));
+      camera.updateMatrixWorld();
+      prevActor=null;
+      return free;
+    }
     const targetAngle=v?.angle??e.angle??0;
     const reset=e.id!==prevActor||prevView!==view;
     const a=1-Math.exp(-dt*12);
@@ -83,8 +107,6 @@ export function world(box,canvas,layout){
     if(available<1.05)aim.y=origin.y;
     camera.lookAt(aim);
     camera.updateMatrixWorld();
-    scene.fog.density=br?.00085:.003;
-    sun.position.copy(base).add(V(-22,30,-25));sun.target.position.copy(base);
     return available;
   }
 
@@ -274,12 +296,12 @@ export function world(box,canvas,layout){
       if(life>=1){effects.splice(i,1);continue;}
       if(shot){
         const origin=V(p.x,(p.y||0)+1.356,p.z);
-        const dir=V(p.directionX,0,p.directionZ).normalize();
+        const dir=V(p.directionX,p.directionY??0,p.directionZ).normalize();
         const range=map.trace(origin,dir,85);
         const end=Math.min(range,3+life*78),length=Math.min(end-.52,6);
         if(length<=0)continue;
         origin.addScaledVector(dir,end-length/2);
-        batch.part("glow",0xffe188,origin.x,origin.y,origin.z,.036,.035,length,0,Math.atan2(dir.x,dir.z));
+        batch.part("glow",0xffe188,origin.x,origin.y,origin.z,.036,.035,length,-Math.asin(dir.y),Math.atan2(dir.x,dir.z));
       }else{
         const r=.55+life*6;
         for(let j=0;j<21;j++)batch.part("orb",j%3===0?0xffc752:life>.5?0x544e4b:0xfe7837,
@@ -301,7 +323,7 @@ export function world(box,canvas,layout){
       a?.airborne?(a.deployed?"Парашют":"Свободное падение")+" · "+Math.round(a.groundDistance??e.y)+" м":
       s.shop?.nearbyShop?"Магазин":s.specialOps?.nearbyBunkerPrompt||s.mods?.nearby?.[0]?.name||"");
   }
-  function draw(s,id,view,now,dt){
+  function draw(s,id,view,now,dt,look){
     const actor=s.spectator?.active?s.spectator.targetId:id;
     const me=s.entities?.find(e=>e.id===actor);
     if(!me||!resize())return;
@@ -314,7 +336,7 @@ export function world(box,canvas,layout){
     batch.clear();
     const cars=updateCars(s,dt);
     map.update(vec(me),s);
-    const available=follow(me,cars.get(actor),view,dt);
+    const available=follow(me,cars.get(actor),view,dt,s.spectator?.active?null:look);
     actors(s,me,cars,available,now,dt);
     supplies(s,now/1000);particles(now);
     batch.finish();hud(s,me,now);

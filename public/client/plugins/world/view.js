@@ -27,6 +27,7 @@ export function setup(ctx){
     console.warn("3D",error);
     stop();
     toggle.checked=false;
+    ctx.events.emit("world:failed",{});
     status.hidden=false;
     status.textContent="Не удалось показать 3D. Можно продолжать играть по звуку.";
   }
@@ -35,7 +36,11 @@ export function setup(ctx){
     if(!scene || !joined || !toggle.checked) return;
     if(!document.hidden && snapshot && !document.querySelector("#accessible-game-menu:not([hidden])") &&
         now-last>=scene.interval()){
-      try {scene.draw(snapshot,net.playerId,angle,now,Math.min(.1,(now-last)/1000));last=now;}
+      try {
+        const view=ctx.services.has("visual-touch")?ctx.services.get("visual-touch").view():null;
+        scene.draw(snapshot,net.playerId,angle,now,Math.min(.1,(now-last)/1000),view);
+        last=now;
+      }
       catch(e){failure(e);return;}
     }
     frame=requestAnimationFrame(draw);
@@ -79,7 +84,7 @@ export function setup(ctx){
   camera.addEventListener("click",changeCamera);
   expand.addEventListener("click",()=>resizeMode(!box.classList.contains("expanded")));
   window.addEventListener("keydown",e=>{
-    if(!scene || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+    if(!scene || box.classList.contains("combat-view") || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
       e.target?.closest?.("dialog,input,textarea,select") || document.querySelector("#accessible-game-menu:not([hidden])")) return;
     if(e.code==="F6"){e.preventDefault();changeCamera();}
   });

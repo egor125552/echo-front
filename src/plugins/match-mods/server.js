@@ -162,7 +162,7 @@ export async function setup(ctx) {
   const handle=match.handleInput.bind(match);
   match.handleInput=(id,input={},now=Date.now())=>{
     if (input.modAction) order(id,input.modAction,now);
-    else if (input.forward || input.strafe || input.turn || input.navigationSelectTargetId ||
+    else if (input.forward || input.strafe || input.turn || input.visualLook?.delta || input.navigationSelectTargetId ||
       input.navigationTogglePressed || input.navigationFacePressed || input.electroJumpPressed)
       travel.stop(id,"Ручное управление.");
     if (input.interactPressed && drops.size && valid(id) && !busy(id) && !flight(id)?.airborne &&

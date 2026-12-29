@@ -1,3 +1,5 @@
+import * as visualAim from "../plugins/visual-aim/server.js";
+import * as equipment from "../plugins/respawn-equipment/server.js";
 import * as matchMods from "../plugins/match-mods/server.js";
 import { PluginHost } from "../core/plugin-host.js";
 import { echoFrontPreset, echoFrontTutorialPreset } from "../presets/echo-front.js";
@@ -79,7 +81,7 @@ export async function createEchoFrontGame({ mode = "tdm", tutorial = false, mods
     ? (training ? battleRoyaleTutorialPreset : battleRoyalePreset)
     : (training ? echoFrontTutorialPreset : echoFrontPreset);
   const modded = mods === true && !training;
-  const host = await new PluginHost({ plugins: modded ? [...preset, matchMods] : preset }).start();
+  const host = await new PluginHost({ plugins: [...preset, visualAim, ...(training ? [] : [equipment]), ...(modded ? [matchMods] : [])] }).start();
   const tutorialService = training
     ? host.services.get(normalizedMode === "battle-royale" ? "battle-royale-tutorial" : "tutorial-session")
     : null;

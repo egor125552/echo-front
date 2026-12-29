@@ -29,11 +29,12 @@ export async function setup(ctx) {
     if (!entity) return false;
     pending.delete(entityId);
     const spawn = chooseSpawn(entityId, now);
-    ctx.events.emit("respawn:before", { entityId, now, reason });
+    const respawn = { entityId, now, reason };
+    ctx.events.emit("respawn:before", respawn);
     health.reset(entityId);
     movement.teleport(entityId, spawn);
     entities.setAlive(entityId, true);
-    ctx.events.emit("entity:respawned", { entityId, now, reason });
+    ctx.events.emit("entity:respawned", respawn);
     return true;
   }
 

@@ -255,20 +255,23 @@ export async function setup(ctx) {
     const anchor = shop ?? { id: reason, name: reason === "auto-respawn" ? "Автовозрождение" : "Магазин", x: 0, z: 0 };
     const drop = safeDropCoordinates(anchor);
 
-    ctx.events.emit("respawn:before", { entityId: target.id, now, reason });
+    const respawn = { entityId: target.id, now, reason };
+    ctx.events.emit("respawn:before", respawn);
 
     const hp = ctx.components.get(target.id, "Health");
     if (hp) {
-      hp.maximum = 200;
-      hp.current = 200;
+      hp.maximum = respawn.keepEquipment ? Math.max(200, respawn.normalHealth ?? 200) : 200;
+      hp.current = hp.maximum;
     }
     const armorComp = ctx.components.get(target.id, "Armor");
-    if (armorComp) {
+    if (armorComp && !respawn.keepEquipment) {
       armorComp.current = Math.min(armorComp.maximum, 100);
       armorComp.reserve = Math.max(armorComp.reserve, 2);
     }
-    weapons.grant(target.id, "pistol");
-    weapons.restock?.(target.id, "pistol", 45);
+    if (!respawn.keepEquipment) {
+      weapons.grant(target.id, "pistol");
+      weapons.restock?.(target.id, "pistol", 45);
+    }
     if (target.bot) {
       const inv = ctx.components.get(target.id, "Weapons");
       const slot = inv?.items?.findIndex((item) => item.id === "rifle") ?? -1;
@@ -278,7 +281,7 @@ export async function setup(ctx) {
     entities.setAlive(target.id, true);
     battleRoyale.redeploy?.(target.id, now);
     movement.setInput(target.id, {});
-    ctx.events.emit("entity:respawned", { entityId: target.id, now, reason });
+    ctx.events.emit("entity:respawned", respawn);
 
     let launched = false;
     if (target.bot && !botParachutes?.redeploy) {

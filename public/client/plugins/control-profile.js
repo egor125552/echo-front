@@ -8,6 +8,7 @@ export const CONTROL_PROFILES = Object.freeze([
   "auto",
   "keyboard",
   "touch-buttons",
+  "touch-visual",
   "touch-gestures",
   "gamepad-playstation",
   "gamepad-standard",
@@ -63,6 +64,7 @@ export function controlProfileLabel(profile) {
       return "Джойстик PlayStation";
     case "gamepad-standard":
       return "Геймпад";
+    case "touch-visual": return "Сенсорный бой в 3D";
     case "touch-gestures":
       return "Жесты на весь экран";
     case "touch-buttons":
@@ -83,6 +85,7 @@ export function resolveActiveControlProfile({
   const normalized = normalizeControlProfile(storedProfile);
   if (normalized !== "auto") return normalized;
   if (detectedGamepad?.kind) return detectedGamepad.kind;
+  if (touchMode === "visual") return "touch-visual";
   if (touchMode === "gestures") return "touch-gestures";
   if (touchCapable) return "touch-buttons";
   return "auto";
@@ -143,7 +146,8 @@ export async function setup(ctx) {
     try { localStorage.setItem(CONTROL_PROFILE_KEY, storedProfile); } catch {}
 
     if (syncTouchMode && touchControlSettings) {
-      if (storedProfile === "touch-gestures") touchControlSettings.setMode("gestures");
+      if (storedProfile === "touch-visual") touchControlSettings.setMode("visual");
+      else if (storedProfile === "touch-gestures") touchControlSettings.setMode("gestures");
       else if (storedProfile === "touch-buttons") touchControlSettings.setMode("buttons");
     }
 
@@ -164,8 +168,8 @@ export async function setup(ctx) {
   });
 
   ctx.events.on("touch-control:mode-changed", ({ mode } = {}) => {
-    const target = mode === "gestures" ? "touch-gestures" : "touch-buttons";
-    if (storedProfile === "touch-gestures" || storedProfile === "touch-buttons" || storedProfile === "auto") {
+    const target = mode === "visual" ? "touch-visual" : mode === "gestures" ? "touch-gestures" : "touch-buttons";
+    if (storedProfile === "touch-visual" || storedProfile === "touch-gestures" || storedProfile === "touch-buttons" || storedProfile === "auto") {
       setProfile(target, { syncTouchMode: false, announce: true });
     } else {
       syncUi();

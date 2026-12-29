@@ -385,12 +385,12 @@ export async function setup(ctx) {
     }
   }, { priority: 100 });
 
-  ctx.events.on("respawn:before", ({ entityId }) => {
+  ctx.events.on("respawn:before", ({ entityId, keepEquipment, equippedArmor }) => {
     cancelPlating(entityId, "respawn");
     const armor = armorState(entityId);
     if (armor) {
-      armor.current = armor.maximum;
-      armor.reserve = clampReserve(armor.spawnReserve, armor.reserveCapacity);
+      armor.current = keepEquipment ? Math.min(equippedArmor ?? armor.maximum, armor.maximum) : armor.maximum;
+      if (!keepEquipment) armor.reserve = clampReserve(armor.spawnReserve, armor.reserveCapacity);
       emitChanged(entityId);
     }
   });

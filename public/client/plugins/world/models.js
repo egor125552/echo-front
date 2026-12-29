@@ -1,3 +1,4 @@
+import {materialDetail} from "./surfaces.js";
 import * as T from "../../vendor/three.js";
 
 export const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
@@ -8,10 +9,11 @@ export function seed(i){return ()=>((i=Math.imul(i,1664525)+1013904223>>>0)/4294
 // Child frames reuse a small pool of matrices on every traversal.
 export function models(scene){
   const solid=new T.MeshLambertMaterial({flatShading:true});
+  materialDetail(solid,seed(665));
   const light=new T.MeshBasicMaterial();
   const glass=new T.MeshBasicMaterial({transparent:true,opacity:.27,depthWrite:false});
   const shade=new T.MeshBasicMaterial({transparent:true,opacity:.28,depthWrite:false});
-  const cube=new T.BoxGeometry(),round=new T.IcosahedronGeometry(.55,0);
+  const cube=new T.BoxGeometry(),round=new T.IcosahedronGeometry(.53,1);
   const shapes={
     box:[cube,solid],glow:[cube,light],glass:[cube,glass],orb:[round,solid],
     peak:[new T.ConeGeometry(.5,1,7),solid],
@@ -147,6 +149,12 @@ export function soldier(b,e,m,style,time,near){
       part("glow",trim,s*.049,.31,.36,.086,.038,.018,0,0,s*.60);
       part("tube",metal,s*.188,.392,.218,.078,.34,.078);
     }
+    for(const s of [-1,1]){
+      part("drum",armor,s*.233,.255,.18,.104,.235,.123);
+      part("box",metal,s*.115,.182,.371,.05,.055,.021);
+      part("box",sole,s*.193,.54,.092,.063,.132,.334,-.15);
+      for(let i=0;i<3;i++)part("box",black,s*.147,.226+.048*i,.357,.067,.017,.022);
+    }
     part("tube",black,-.167,.655,.195,.02,.325,.02,-.09);
     part("glow",trim,-.167,.82,.18,.029,.04,.029);
     if(jet)for(const s of [-1,1])part("glow",0x50eaff,s*.184,-.03,.22,.07,.45+Math.sin(time*42)*.08,.07);
@@ -155,7 +163,14 @@ export function soldier(b,e,m,style,time,near){
   part("tube",trim,0,.561,0,.402,.094,.405);
   push(0,.701+breath,-.029,air?.45:.06+amp*.11);
   part("drum",black,0,0,0,.353,.309,.375);
-  part("drum",color,0,.103,0,.414,.178,.439);
+  part("drum",color,0,.103,0,.414,.171,.439);
+  if(near){
+    part("orb",color,0,.163,0,.375,.182,.411);
+    for(const s of [-1,1]){
+      part("box",armor,.192*s,.041,.016,.047,.125,.203);
+      part("box",metal,.217*s,.045,.02,.018,.036,.127);
+    }
+  }
   part("box",sole,0,.013,-.156,.31,.136,.096);
   part("glow",trim,0,.016,-.209,.253,.061,.019);
   if(near){

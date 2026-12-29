@@ -9,6 +9,7 @@
   <meta property="og:description" content="Сетевой пространственный аудиошутер с командным боем, королевской битвой и поддержкой скринридеров (NVDA, VoiceOver, TalkBack).">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/client/plugins/world/view.css">
+  <link rel="stylesheet" href="/client/plugins/world/touch.css">
 </head>
 <body>
   <main>
@@ -19,12 +20,14 @@
       <p id="first-run-recommendation" class="first-run-recommendation" role="status" aria-live="polite" aria-atomic="true" hidden></p>
       <p id="startup-status" role="status" aria-live="assertive" aria-atomic="true"></p>
       <div class="mode-actions" role="group" aria-label="Выбор режима">
-        <button id="tutorial-button" class="primary-action" type="button" aria-describedby="first-run-recommendation">Обучение</button>
-        <button id="mods-switch" type="button" aria-pressed="false">Моды выключены</button>
-        <button id="play-button" type="button">Командный бой</button>
-        <button id="battle-royale-button" type="button">Королевская битва</button>
+        <button id="tutorial-button" disabled class="primary-action" type="button" aria-describedby="first-run-recommendation">Обучение</button>
+        <button id="mods-switch" disabled type="button" aria-pressed="false">Моды выключены</button>
+        <button id="play-button" disabled type="button">Командный бой</button>
+        <button id="battle-royale-button" disabled type="button">Королевская битва</button>
       </div>
       <label class="setting-row" for="show-world"><span>Показывать мир в 3D</span><input type="checkbox" id="show-world" checked></label>
+      <button type="button" id="visual-play" disabled aria-pressed="false" aria-describedby="visual-hint">Сенсорный бой в 3D</button>
+      <p id="visual-hint">Слева двигайте стик, справа ведите пальцем для обзора. Для VoiceOver оставьте режим Кнопки.</p>
       <p id="world-status" role="status" hidden></p>
       <button id="quick-speech-test" type="button" class="secondary-action">Проверить звук и голос</button>
     </header>
@@ -39,6 +42,7 @@
         </div>
         <div class="world-tools">
           <button type="button" id="world-camera">Камера от третьего лица</button>
+          <button type="button" id="world-touch">Сенсорный бой</button>
           <button type="button" id="world-expand" aria-pressed="false">На весь экран</button>
         </div>
       </div>
@@ -134,6 +138,7 @@
         <label class="setting-row" for="touch-control-mode"><span>Сенсорное управление</span>
           <select id="touch-control-mode">
             <option value="buttons">Кнопки (рекомендуется со скринридером)</option>
+            <option value="visual">Сенсорный бой в 3D</option>
             <option value="gestures">Жесты на весь экран (выключите VoiceOver / TalkBack)</option>
           </select>
         </label>
@@ -142,6 +147,7 @@
           <select id="control-profile-mode">
             <option value="auto">Автоопределение</option>
             <option value="touch-buttons">Экранные кнопки (скринридер)</option>
+            <option value="touch-visual">Сенсорный бой в 3D</option>
             <option value="touch-gestures">Жесты на весь экран (выключите VoiceOver / TalkBack)</option>
             <option value="keyboard">Клавиатура</option>
             <option value="gamepad-playstation">Джойстик PlayStation</option>

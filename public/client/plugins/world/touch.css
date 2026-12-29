@@ -1,0 +1,78 @@
+#visual-play {width:100%;margin-top:.5rem}
+#visual-play[aria-pressed=true]{background:#86e5ce;color:#0d282d}
+#visual-hint{font-size:.92rem;color:#c3d5df}
+html.visual-combat,html.visual-combat body{overflow:hidden;overscroll-behavior:none}
+html.visual-combat #world-view.combat-view{
+  position:fixed;inset:0;z-index:29;height:100dvh;min-height:0;margin:0;border-radius:0;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+  --left:max(12px,env(safe-area-inset-left));--right:max(12px,env(safe-area-inset-right));
+  --top:max(9px,env(safe-area-inset-top));--bottom:max(10px,env(safe-area-inset-bottom));
+}
+.combat-view .world-tools,#field-controls[hidden],#field-controls [hidden]{display:none}
+#field-controls,.field-look{position:absolute;inset:0;touch-action:none}
+#field-controls *{touch-action:none;-webkit-tap-highlight-color:transparent}
+#field-controls button{
+  position:absolute;border:1px solid #e6f7fa96;color:white;background:#0b1c29ae;
+  margin:0;padding:5px 9px;width:auto;min-width:50px;min-height:44px;
+  font:700 12px/1.1 system-ui;border-radius:16px;text-shadow:0 1px 3px #05131e;
+  box-shadow:inset 0 0 9px #bdefff16,0 2px 6px #0e233244;
+}
+#field-controls button:active,#field-controls button[aria-pressed=true],#field-controls button.held{background:#087e7eeb;border-color:#94fff3}
+#field-controls [data-key=again]{top:32%;left:50%;transform:translateX(-50%);background:#156055}
+.field-top{display:flex;position:absolute;right:var(--right);top:var(--top);gap:5px}
+#field-controls .field-top button{position:static;min-width:45px;padding:5px 9px;border-radius:11px}
+.field-stick{
+  width:clamp(110px,31vmin,164px);aspect-ratio:1;position:absolute;left:calc(var(--left) + 4vw);
+  bottom:calc(var(--bottom) + 48px);background:#0b192c60;border:2px solid #fff9;border-radius:50%;
+  box-shadow:inset 0 0 0 7px #cde9ff22;
+}
+.field-stick span{position:absolute;top:-23px;left:50%;transform:translateX(-50%);text-shadow:0 1px 3px #142434}
+.field-stick.running{border-color:#72ffcb;color:#72ffcb}
+.field-stick i{position:absolute;inset:30%;border-radius:50%;background:#dfedf7b8;border:2px solid white;box-shadow:0 3px 9px #001c}
+.field-sight{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none;width:26px;height:26px;
+ background:radial-gradient(circle,#fff 1.5px,transparent 2px),
+ linear-gradient(white,white) center top/2px 7px, linear-gradient(white,white) center bottom/2px 7px,
+ linear-gradient(white,white) left center/7px 2px,linear-gradient(white,white) right center/7px 2px;
+ background-repeat:no-repeat;filter:drop-shadow(0 1px 1px #13212a)}
+.scoped .field-sight{outline:1px solid #fffc;outline-offset:10px;border-radius:50%}
+#field-controls .field-fire{
+  right:calc(var(--right) + 3vw);bottom:calc(var(--bottom) + 66px);
+  width:clamp(77px,20vmin,112px);aspect-ratio:1;border-radius:50%;
+  font-size:15px;background:#a7451dbd;border:2px solid #ffecbf;box-shadow:inset 0 0 0 5px #ffcf8a44;
+}
+#field-controls [data-key=zoom]{right:var(--right);bottom:calc(var(--bottom) + clamp(156px,20vmin + 76px,188px))}
+#field-controls [data-key=interact]{right:calc(var(--right) + 86px);bottom:calc(var(--bottom) + clamp(156px,20vmin + 76px,188px))}
+#field-controls [data-key=stance]{right:var(--right);bottom:var(--bottom)}
+#field-controls [data-key=reload]{right:calc(var(--right) + 87px);bottom:var(--bottom)}
+#field-controls [data-key=weapon-next]{left:calc(var(--left) + 76px);bottom:var(--bottom)}
+#field-controls [data-key=armor-plate]{left:var(--left);bottom:var(--bottom)}
+.combat-view .visor>div{padding:6px 9px;font-size:12px}
+.combat-view .world-score{left:50%;top:var(--top);transform:translateX(-50%)}
+.combat-view .world-location{left:var(--left);top:var(--top);max-width:29%!important}
+.combat-view .world-health,.combat-view .world-ammo{left:50%;right:auto;transform:translateX(-50%);white-space:nowrap;bottom:var(--bottom);border-width:3px}
+.combat-view .world-ammo{bottom:calc(var(--bottom) + 32px)}
+.combat-view .world-caption{bottom:calc(var(--bottom) + 68px)}
+@media(max-width:630px){
+  .combat-view .world-location{display:none}
+  .combat-view .world-score{left:var(--left);transform:none}
+  .combat-view .world-health{bottom:calc(var(--bottom) + 57px)}
+  .combat-view .world-ammo{bottom:calc(var(--bottom) + 90px)}
+  .combat-view .world-caption{bottom:calc(var(--bottom) + 125px)}
+  .field-stick{bottom:calc(var(--bottom) + 157px);left:var(--left)}
+  #field-controls .field-fire{bottom:calc(var(--bottom) + 155px)}
+  #field-controls [data-key=zoom]{bottom:calc(var(--bottom) + 252px)}
+  #field-controls [data-key=interact]{bottom:calc(var(--bottom) + 252px)}
+  #field-controls button{font-size:11px;padding:4px 6px}
+  #field-controls [data-key=weapon-next]{left:calc(var(--left) + 62px)}
+  #field-controls [data-key=reload]{right:calc(var(--right) + 71px)}
+}
+@media(max-height:420px) and (orientation:landscape){
+ .combat-view .world-location{display:none}
+ .combat-view .world-score{left:var(--left);transform:none}
+ .field-stick{bottom:calc(var(--bottom) + 55px)}
+ #field-controls .field-fire{bottom:calc(var(--bottom) + 58px)}
+ #field-controls [data-key=interact],#field-controls [data-key=zoom]{bottom:calc(var(--bottom) + 146px)}
+ .combat-view .world-health{bottom:var(--bottom)}
+ .combat-view .world-ammo{bottom:calc(var(--bottom) + 31px)}
+ .combat-view .world-caption{bottom:calc(var(--bottom) + 64px)}
+}

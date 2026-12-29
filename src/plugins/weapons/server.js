@@ -154,14 +154,16 @@ export async function setup(ctx) {
 
   ctx.events.on("entity:removed", ({ entityId }) => ctx.components.remove(entityId, "Weapons"));
 
-  ctx.events.on("respawn:before", ({ entityId }) => {
+  ctx.events.on("respawn:before", ({ entityId, keepEquipment }) => {
     const inventory = ctx.components.get(entityId, "Weapons");
     if (!inventory?.items.length) return;
     for (const weapon of inventory.items) {
       const definition = DEFINITIONS[weapon.id];
       if (!definition) continue;
-      weapon.ammo = definition.magazine;
-      weapon.reserve = definition.reserve;
+      if (!keepEquipment) {
+        weapon.ammo = definition.magazine;
+        weapon.reserve = definition.reserve;
+      }
       weapon.lastFireAt = -Infinity;
       weapon.reloadUntil = 0;
     }
@@ -194,7 +196,7 @@ export async function setup(ctx) {
     const amount = Math.max(1, Math.floor(Number(reserveAmount) || 60));
     const reserveCap = Math.max(definition.reserve, definition.reserve * 2);
     const before = Math.max(0, Number(weapon.reserve) || 0);
-    weapon.reserve = Math.min(reserveCap, before + amount);
+    weapon.reserve = Math.max(before, Math.min(reserveCap, before + amount));
     const added = weapon.reserve - before;
     if (added > 0) {
       ctx.events.emit("weapon:ammo-restocked", { entityId, weaponId, added, reserve: weapon.reserve });
@@ -326,6 +328,7 @@ export async function setup(ctx) {
       projectileMass: definition.projectileMass,
       projectileRadius: definition.projectileRadius,
       directionX: direction.x,
+      directionY: direction.y,
       directionZ: direction.z,
       x: transform.x,
       y: Number(transform.y) || 0,
@@ -456,6 +459,7 @@ export async function setup(ctx) {
     },
     tickAutomatic(now = Date.now()) {
       for (const [entityId, input] of ctx.components.entries("Input")) {
+        if (!entities.get(entityId)?.alive) continue;
         const inventory = ctx.components.get(entityId, "Weapons");
         if (!inventory?.items.length) continue;
         const weapon = inventory.items[inventory.selected];

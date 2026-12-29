@@ -1,4 +1,5 @@
 import * as T from "../../vendor/three.js";
+import {groundDetail,cloudMap,ridges} from "./surfaces.js";
 import {seed,tau} from "./models.js";
 
 // Painted terrain atlas. Roads and markings are flush with the physics ground.
@@ -6,10 +7,10 @@ function landscape(br,size){
   const rnd=seed(356), c=document.createElement("canvas");
   c.width=c.height=2048;
   const g=c.getContext("2d");
-  g.fillStyle="#98a96a";g.fillRect(0,0,2048,2048);
+  g.fillStyle="#849455";g.fillRect(0,0,2048,2048);
   for(let i=0;i<20000;i++){
     const r=2+Math.pow(rnd(),6)*125;
-    g.fillStyle=["#385e5044","#b5bc6644","#d7c17f44","#51776248","#65885552"][i%5];
+    g.fillStyle=["#385e5033","#a5ab6938","#ccb37f32","#51776232","#65885532"][i%5];
     g.beginPath();g.ellipse(rnd()*2048,rnd()*2048,r,r*.49,rnd()*1.8,0,tau);g.fill();
   }
   g.translate(1024,1024);g.scale(2048/size,2048/size);
@@ -58,54 +59,45 @@ export function terrain(scene,models,br,layout,light){
   const edge=br?1000:50, size=2*edge+8;
   const floor=new T.Mesh(new T.PlaneGeometry(size,size),
     new T.MeshLambertMaterial({map:landscape(br,size)}));
-  if(br){
-    // Fine-grained detail at foot scale, without an enormous world texture.
-    const micro=document.createElement("canvas");
-    micro.width=micro.height=256;
-    const g=micro.getContext("2d"),random=seed(223);
-    g.fillStyle="#e1e1e1";g.fillRect(0,0,256,256);
-    for(let i=0;i<16500;i++){
-      const n=125+Math.floor(random()*131);
-      g.fillStyle="rgb("+n+","+n+","+n+")";
-      g.fillRect(random()*256,random()*256,1+random()*2,1.3);
-    }
-    const detail=new T.CanvasTexture(micro);
-    detail.wrapS=detail.wrapT=T.RepeatWrapping;
-    detail.repeat.set(size/9,size/9);
-    detail.anisotropy=4;
-    floor.material.aoMap=detail;
-    floor.material.aoMapIntensity=.86;
-  }
+  groundDetail(floor.material,size,seed(223));
+  ridges(scene,br,seed(479));
   floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+  const clouds=cloudMap(seed(399));
   const sky=new T.Mesh(new T.SphereGeometry(2900,32,18),new T.ShaderMaterial({
-    side:T.BackSide,depthWrite:false,
+    side:T.BackSide,depthWrite:false,uniforms:{clouds:{value:clouds}},
     vertexShader:`varying vec3 dir;
     void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`varying vec3 dir;
+    fragmentShader:`varying vec3 dir;uniform sampler2D clouds;
     void main(){
       vec3 n=normalize(dir);
       float sun=max(dot(n,normalize(vec3(-.6,.38,-.72))),0.);
       vec3 col=mix(vec3(.94,.81,.62),vec3(.11,.49,.82),smoothstep(-.04,.43,n.y));
       col=mix(col,vec3(.035,.18,.45),smoothstep(.38,1.,n.y));
+      vec2 uv=n.xz*.19/max(.065,n.y);
+      float bank=texture2D(clouds,uv).r+.21*texture2D(clouds,uv*3.1).r;
+      float shade=texture2D(clouds,uv+vec2(.008,-.009)).r;
+      col=mix(col,mix(vec3(1.,.956,.84),vec3(.49,.59,.69),shade),smoothstep(.548,.735,bank)*smoothstep(.03,.25,n.y));
       col+=vec3(1.,.75,.34)*(pow(sun,18.)*.56+smoothstep(.998,.9989,sun)*1.6);
       gl_FragColor=vec4(col,1.);
       #include <colorspace_fragment>
     }`
   }));
+  sky.material.addEventListener("dispose",()=>clouds.dispose());
   sky.renderOrder=-2;scene.add(sky);
   const rnd=seed(646), scenery=models.batch(), buildings=models.batch(), grass=models.batch();
   const {part,push,pop}=scenery;
   function pine(x,z,h){
     part("tube",0x634f3d,x,h*.23,z,h*.069,h*.5,h*.07);
-    for(let i=0;i<3;i++)part("peak",[0x204d49,0x356454,0x467658][i],x,h*(.42+.167*i),z,h*(.43-.066*i),h*.51,h*(.43-.066*i),0,rnd()*5);
-  }
-  for(let i=0;i<64;i++){
-    const a=tau*(i+rnd())/64,r=(br?1610:202)+rnd()*(br?320:100),h=r*(.19+rnd()*.36);
-    const x=Math.sin(a)*r,z=Math.cos(a)*r;
-    const c=[0x526581,0x728198,0x537483,0x7d8c86][i%4];
-    const turn=rnd();
-    part("peak",c,x,h*.24,z,r*.84,h,r*.73,0,turn);
-    if(h>r*.38)part("peak",0xe7e2d5,x,h*.652,z,r*.152,h*.18,r*.132,0,turn);
+    for(let i=0;i<5;i++){
+      const radius=h*(.41-i*.052),y=h*(.32+.133*i);
+      const tint=[0x213f36,0x294e3b,0x2e5b42,0x38684c,0x467655][i];
+      part("peak",tint,x,y,z,radius,h*.37,radius*.92,0,rnd()*5,(rnd()-.5)*.24);
+      if(!light || !br)for(let j=0;j<3;j++){
+        const a=i*2.35+j*2.09;
+        part("peak",tint,x+Math.sin(a)*radius*.26,y-h*.09,z+Math.cos(a)*radius*.26,
+          radius*.4,h*(.18+rnd()*.09),radius*.47,-.5,a,.1);
+      }
+    }
   }
   for(let k=0;k<4;k++){
     push(0,0,0,0,k*Math.PI/2);
