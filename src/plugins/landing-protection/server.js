@@ -1,7 +1,7 @@
 export const manifest = {
   id: "landing-protection", version: "1.0.0",
   requires: ["match-api", "entities", "combat", "health"],
-  capabilities: ["services.consume", "services.provide", "events.on"],
+  capabilities: ["services.consume", "services.provide", "events.on", "components.read"],
 };
 
 const duration = 20000;
@@ -34,7 +34,17 @@ export function setup(ctx) {
   function seconds(id,now=Date.now()) {
     const end = shields.get(id);
     if (end === undefined) return 0;
-    if (end === Infinity) return -1;
+    if (end === Infinity) {
+      // A direct placement on the ground can skip parachute:landed.
+      // During a normal touchdown landedAt is set before fall damage is resolved.
+      const chute = ctx.components.get(id, "Parachute");
+      if (chute?.airborne) return -1;
+      if (Number.isFinite(chute?.landedAt)) {
+        return Math.max(0, Math.ceil((chute.landedAt + duration - now) / 1000));
+      }
+      if (chute?.phase === "landed") shields.delete(id);
+      return 0;
+    }
     if (now >= end) return 0;
     return Math.ceil((end-now)/1000);
   }

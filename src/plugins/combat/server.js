@@ -40,13 +40,19 @@ export async function setup(ctx) {
   function protectedTarget(attacker, target, now) {
     return friendly(attacker, target) || shielded(target, now);
   }
+  function protectionFor(targetId, source) {
+    if (source.weaponId === "zone" || source.weaponId === "bleed-out") return null;
+    if (friendly(source.attackerId, targetId)) return "friend";
+    return shielded(targetId, source.now) ? "landing" : null;
+  }
   ctx.services.provide("combat", {
-    friendly, shielded, protectedTarget,
+    friendly, shielded, protectedTarget, protectionFor,
     damage(targetId, amount, source = {}) {
       const attackerId = source.attackerId ?? null;
       const now = source.now ?? Date.now();
       const weaponId = source.weaponId ?? null;
-      if (friendly(attackerId, targetId)) {
+      const protection = protectionFor(targetId, source);
+      if (protection === "friend") {
         ctx.events.emit("combat:friend-protected", {
           attackerId,
           targetId,
@@ -64,7 +70,7 @@ export async function setup(ctx) {
         };
       }
 
-      if (shielded(targetId, now)) {
+      if (protection === "landing") {
         return {applied:0, killed:false, armorAbsorbed:0, armorBroke:false, spawnProtected:true, friendProtected:false};
       }
       const packet = {
