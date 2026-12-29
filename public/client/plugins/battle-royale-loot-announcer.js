@@ -93,6 +93,25 @@ export async function setup(ctx) {
       } else {
         announce(`В отряде выкуплен напарник ${payload.targetName ?? ""}. Высадка на парашюте.`, { interrupt: false });
       }
+      return;
+    }
+
+    if (packet.event === "shop:players-revived") {
+      const targetIds = Array.isArray(payload.targetIds) ? payload.targetIds : [];
+      const count = Number(payload.count) || targetIds.length;
+      const firstName = payload.targets?.[0]?.name ?? "";
+      if (targetIds.includes(network.playerId)) {
+        announce("Тебя вернули в матч! Высадка на парашюте.");
+      } else if (payload.buyerId === network.playerId) {
+        if (!payload.free) return;
+        announce(count === 1
+          ? `Игрок ${firstName} возвращён в матч. Высадка на парашюте.`
+          : `Возвращено игроков: ${count}. Высадка на парашюте.`);
+      } else {
+        announce(count === 1
+          ? `Игрок ${firstName} возвращён в матч. Высадка на парашюте.`
+          : `Возвращено игроков: ${count}. Высадка на парашюте.`, { interrupt: false });
+      }
     }
   });
 }

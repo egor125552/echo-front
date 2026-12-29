@@ -1,4 +1,5 @@
 import { TURBO_HEALTH_TARGET, TURBO_PURCHASE_LIMIT } from "../battle-royale-injury/stimulants.js";
+import { isPluginFeatureEnabled } from "../../config/plugin-flags.js";
 
 export const BUYBACK_COST = 1500;
 export const FAST_STIM_COST = 900;
@@ -176,15 +177,20 @@ export async function setup(ctx) {
     return true;
   }
 
+  function activeShopStations() {
+    if (isPluginFeatureEnabled("electroResidence")) return SHOP_STATIONS;
+    return SHOP_STATIONS.filter((shop) => shop.id !== "shop-residence");
+  }
+
   function shopsList() {
-    return SHOP_STATIONS.map((shop) => ({ ...shop }));
+    return activeShopStations().map((shop) => ({ ...shop }));
   }
 
   function nearestShop(position, maxDistance = Infinity) {
     if (!position) return null;
     let best = null;
     let bestDist = Infinity;
-    for (const shop of SHOP_STATIONS) {
+    for (const shop of activeShopStations()) {
       const dist = distance3(position, shop);
       if (dist <= maxDistance && dist < bestDist) {
         best = shop;
@@ -212,6 +218,18 @@ export async function setup(ctx) {
     return dead;
   }
 
+  function deadPlayersFor(entityId) {
+    return entities.all()
+      .filter((candidate) => (
+        candidate
+        && candidate.id !== entityId
+        && !candidate.alive
+        && !candidate.bot
+        && candidate.kind === "human"
+      ))
+      .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "ru"));
+  }
+
   function safeDropCoordinates(shop) {
     const zoneRadius = Math.max(18, Number(battleRoyale.zoneRadiusAt?.()) || 400);
     const safeLimit = Math.max(10, zoneRadius * 0.72);
@@ -226,13 +244,18 @@ export async function setup(ctx) {
     return { x, z };
   }
 
-  function redeployTeammate(buyerId, targetId, shop, now = Date.now()) {
-    const buyer = entities.get(buyerId);
+  function redeployPlayer(targetId, shop, now = Date.now(), options = {}) {
     const target = entities.get(targetId);
-    if (!buyer?.alive || !target || target.alive) return false;
-    const drop = safeDropCoordinates(shop);
+    if (!target || target.alive) return false;
+    const reason = options.reason ?? "buyback";
+    const buyerId = options.buyerId ?? null;
+    const buyer = buyerId ? entities.get(buyerId) : null;
+    const cost = Number.isFinite(Number(options.cost)) ? Math.max(0, Number(options.cost)) : BUYBACK_COST;
+    const emitEvent = options.emitEvent !== false;
+    const anchor = shop ?? { id: reason, name: reason === "auto-respawn" ? "Автовозрождение" : "Магазин", x: 0, z: 0 };
+    const drop = safeDropCoordinates(anchor);
 
-    ctx.events.emit("respawn:before", { entityId: target.id, now, reason: "buyback" });
+    ctx.events.emit("respawn:before", { entityId: target.id, now, reason });
 
     const hp = ctx.components.get(target.id, "Health");
     if (hp) {
@@ -255,7 +278,7 @@ export async function setup(ctx) {
     entities.setAlive(target.id, true);
     battleRoyale.redeploy?.(target.id, now);
     movement.setInput(target.id, {});
-    ctx.events.emit("entity:respawned", { entityId: target.id, now, reason: "buyback" });
+    ctx.events.emit("entity:respawned", { entityId: target.id, now, reason });
 
     let launched = false;
     if (target.bot && !botParachutes?.redeploy) {
@@ -263,7 +286,7 @@ export async function setup(ctx) {
     } else if (target.bot && botParachutes?.redeploy) {
       const assignment = botParachutes.redeploy(
         target.id,
-        { x: shop.x, z: shop.z, kind: "redeploy" },
+        { x: anchor.x, z: anchor.z, kind: "redeploy" },
         { x: drop.x, y: REDEPLOY_ALTITUDE, z: drop.z },
         now,
       );
@@ -285,23 +308,30 @@ export async function setup(ctx) {
       });
     }
 
-    const payload = {
-      buyerId: buyer.id,
-      buyerName: buyer.name ?? "Напарник",
-      targetId: target.id,
-      targetName: target.name ?? "Напарник",
-      teamId: Number(teams.teamOf(buyer.id)) || 0,
-      shopId: shop.id,
-      shopName: shop.name,
-      cost: BUYBACK_COST,
-      balance: balanceOf(buyer.id),
-      x: drop.x,
-      y: REDEPLOY_ALTITUDE,
-      z: drop.z,
-      now,
-    };
-    ctx.events.emit("shop:teammate-bought-back", payload);
+    if (emitEvent && reason === "buyback" && buyer) {
+      ctx.events.emit("shop:teammate-bought-back", {
+        buyerId: buyer.id,
+        buyerName: buyer.name ?? "Напарник",
+        targetId: target.id,
+        targetName: target.name ?? "Напарник",
+        teamId: Number(teams.teamOf(buyer.id)) || 0,
+        shopId: anchor.id,
+        shopName: anchor.name,
+        cost,
+        balance: balanceOf(buyer.id),
+        x: drop.x,
+        y: REDEPLOY_ALTITUDE,
+        z: drop.z,
+        now,
+      });
+    }
     return true;
+  }
+
+  function redeployTeammate(buyerId, targetId, shop, now = Date.now()) {
+    const buyer = entities.get(buyerId);
+    if (!buyer?.alive) return false;
+    return redeployPlayer(targetId, shop, now, { buyerId, reason: "buyback", cost: BUYBACK_COST, emitEvent: true });
   }
 
   function catalog(playerId) {
@@ -415,6 +445,84 @@ export async function setup(ctx) {
         now,
       });
       return { ok: true, itemId, targetId: target.id, balance: balanceOf(buyerId) };
+    }
+
+    if (itemId === "revive-players") {
+      const deadPlayers = deadPlayersFor(buyerId);
+      const deadMates = deadTeammatesFor(buyerId);
+      let targets = [];
+      if (request.targetId) {
+        const chosen = deadPlayers.find((p) => p.id === request.targetId)
+          ?? deadMates.find((p) => p.id === request.targetId)
+          ?? null;
+        if (chosen) targets = [chosen];
+      } else {
+        targets = deadPlayers;
+      }
+      if (!targets.length) {
+        ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "no-dead-players", now });
+        return { ok: false, reason: "no-dead-players" };
+      }
+      const totalCost = delivery ? 0 : BUYBACK_COST * targets.length;
+      if (!delivery && cash < totalCost) {
+        ctx.events.emit("shop:purchase-failed", {
+          entityId: buyerId,
+          itemId,
+          reason: "insufficient-funds",
+          required: totalCost,
+          balance: cash,
+          now,
+        });
+        return { ok: false, reason: "insufficient-funds", required: totalCost, balance: cash };
+      }
+      if (!delivery && !pay(totalCost)) {
+        return { ok: false, reason: "insufficient-funds", required: totalCost, balance: cash };
+      }
+      const revived = [];
+      for (const target of targets) {
+        if (redeployPlayer(target.id, shop, now, {
+          buyerId,
+          reason: "revive-players",
+          cost: delivery ? 0 : BUYBACK_COST,
+          emitEvent: false,
+        })) {
+          revived.push({ id: target.id, name: target.name ?? "Игрок" });
+        }
+      }
+      if (!revived.length) {
+        ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "no-dead-players", now });
+        return { ok: false, reason: "no-dead-players" };
+      }
+      const targetIds = revived.map((r) => r.id);
+      ctx.events.emit("shop:players-revived", {
+        buyerId,
+        buyerName: buyer.name ?? "Игрок",
+        teamId: Number(teams.teamOf(buyerId)) || 0,
+        targetIds,
+        targets: revived,
+        count: revived.length,
+        shopId: shop.id,
+        shopName: shop.name,
+        cost: totalCost,
+        free: Boolean(delivery),
+        balance: balanceOf(buyerId),
+        now,
+      });
+      reportPurchase({
+        entityId: buyerId,
+        itemId,
+        itemName: revived.length === 1
+          ? `Возвращение игрока (${revived[0].name})`
+          : `Возвращение игроков (${revived.length})`,
+        targetIds,
+        count: revived.length,
+        cost: totalCost,
+        balance: balanceOf(buyerId),
+        shopId: shop.id,
+        shopName: shop.name,
+        now,
+      });
+      return { ok: true, itemId, targetIds, count: revived.length, balance: balanceOf(buyerId) };
     }
 
     if (itemId === "fast-stimulant") {
@@ -739,6 +847,10 @@ export async function setup(ctx) {
     }
 
     if (itemId === "electro-drop") {
+      if (!isPluginFeatureEnabled("electroLukashenko")) {
+        ctx.events.emit("shop:purchase-failed", { entityId: buyerId, itemId, reason: "disabled", now });
+        return { ok: false, reason: "disabled" };
+      }
       if (cash < ELECTRO_DROP_COST) {
         ctx.events.emit("shop:purchase-failed", {
           entityId: buyerId,
@@ -794,6 +906,11 @@ export async function setup(ctx) {
       name: m.name ?? "Напарник",
       bot: Boolean(m.bot),
     }));
+    const deadPlayers = deadPlayersFor(playerId).map((p) => ({
+      id: p.id,
+      name: p.name ?? "Игрок",
+      team: Number(teams.teamOf(p.id)) || 0,
+    }));
     const stimInfo = stimulants.describe?.(playerId) ?? {};
     const turboPurchased = Number(stimInfo.turboPurchasedCount) || 0;
     const turboRemaining = Math.max(0, TURBO_PURCHASE_LIMIT - turboPurchased);
@@ -807,6 +924,8 @@ export async function setup(ctx) {
         distance: Number(near.distance.toFixed(2)),
       } : null,
       deadTeammates: deadMates,
+      deadPlayers,
+      revivePlayerCost: BUYBACK_COST,
       ...(near && offers.size ? { offers: [...offers.values()].map(({ id, name, cost, label }) => ({
         id, cost, name: label?.(playerId) ?? name,
       })) } : {}),
@@ -836,6 +955,10 @@ export async function setup(ctx) {
       turboRemainingPurchases: turboRemaining,
       turboPurchaseLimit: TURBO_PURCHASE_LIMIT,
       turboHealthTarget: TURBO_HEALTH_TARGET,
+      features: {
+        electroLukashenko: isPluginFeatureEnabled("electroLukashenko"),
+        electroResidence: isPluginFeatureEnabled("electroResidence"),
+      },
     };
   }
 
@@ -861,7 +984,7 @@ export async function setup(ctx) {
   navigation.registerProvider?.("shops", (playerId) => {
     if (tutorial) return [];
     const zoneRadius = Math.max(10, Number(battleRoyale.zoneRadiusAt?.()) || 1450);
-    const entries = SHOP_STATIONS.map((shop, idx) => ({
+    const entries = activeShopStations().map((shop, idx) => ({
       id: `shop:${shop.id}`,
       name: shop.name,
       kind: "shop",
@@ -1097,6 +1220,7 @@ export async function setup(ctx) {
       if (seen.has(packet) || !String(packet.event ?? "").startsWith("shop:")) return false;
       const p = packet.payload ?? {};
       if (p.entityId === playerId || p.buyerId === playerId || p.targetId === playerId) return true;
+      if (Array.isArray(p.targetIds) && p.targetIds.includes(playerId)) return true;
       if (ownTeam > 0 && Number(p.teamId) === ownTeam) return true;
       return false;
     });
@@ -1113,6 +1237,8 @@ export async function setup(ctx) {
     grantCash,
     spendCash,
     deadTeammatesFor,
+    deadPlayersFor,
+    redeployPlayer,
     redeployTeammate,
     buy: (id, request, now) => buy(id, request, now),
     describeFor,

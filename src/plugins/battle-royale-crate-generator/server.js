@@ -1,3 +1,5 @@
+import { isPluginFeatureEnabled } from "../../config/plugin-flags.js";
+
 export const INITIAL_GENERATED_CRATE_COUNT = 22;
 export const MAX_ACTIVE_GENERATED_CRATES = 32;
 export const ACTIVE_SAFE_ZONE_CRATE_TARGET = 18;
@@ -390,6 +392,7 @@ export async function setup(ctx) {
   }
 
   function spawnElectroLukashenkoDrop(options = {}) {
+    if (!isPluginFeatureEnabled("electroLukashenko")) return null;
     const crate = spawnAirdrop({
       ...options,
       juggernaut: false,

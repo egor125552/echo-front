@@ -430,15 +430,29 @@ export async function setup(ctx) {
       !door.destroyed
       && !door.open
       && Math.abs((position.y ?? 0) - (door.y ?? 0)) <= 1.6
-      && Math.abs(position.x - door.x) <= 1.25
-      && Math.abs(position.z - door.z) <= 1.8
+      && Math.hypot(position.x - door.x, position.z - door.z) <= 2.15
     ));
     if (closedDoor) {
       return {
         kind: "building-door",
         objectId: closedDoor.id,
-        objectName: "дверь",
-        speech: "Здесь дверь. Нажмите E, чтобы открыть",
+        objectName: closedDoor.name || "дверь",
+        speech: "Перед тобой закрытая дверь. Нажмите E, чтобы открыть",
+      };
+    }
+
+    const unopenedCrate = crates.find((crate) => (
+      crate
+      && !crate.opened
+      && Math.abs((position.y ?? 0) - (crate.y ?? 0)) <= 1.6
+      && Math.hypot(position.x - crate.x, position.z - crate.z) <= 1.85
+    ));
+    if (unopenedCrate) {
+      return {
+        kind: "loot-crate",
+        objectId: unopenedCrate.id,
+        objectName: "ящик",
+        speech: "Перед тобой ящик. Нажмите E, чтобы открыть",
       };
     }
     return blockage;

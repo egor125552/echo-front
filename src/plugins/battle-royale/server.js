@@ -106,6 +106,14 @@ export async function setup(ctx) {
   const placements = new Map();
   const landedHumans = new Set();
   const teamMembers = new Map();
+  let autoRespawnCheck = null;
+
+  function hasPendingAutoRespawn() {
+    if (!autoRespawnCheck) return false;
+    return entities.all().some((entity) => (
+      !entity.alive && !entity.bot && entity.kind === "human" && Boolean(autoRespawnCheck(entity.id))
+    ));
+  }
 
   function teamIdOf(entityId) {
     const compTeam = Number(ctx.components.get(entityId, "Team")?.id) || 0;
@@ -225,6 +233,7 @@ export async function setup(ctx) {
       teamSizeOf,
     });
     if (!evaluation.ended) return;
+    if (hasPendingAutoRespawn()) return;
     phase = "ended";
     endedAt = now;
     deploymentInProgress = false;
@@ -253,6 +262,9 @@ export async function setup(ctx) {
     placements.set(entityId, placement);
     const victim = entities.get(entityId);
     const killer = killerId ? entities.get(killerId) : null;
+    const willAutoRespawn = Boolean(
+      autoRespawnCheck && victim && !victim.bot && victim.kind === "human" && autoRespawnCheck(entityId),
+    );
     ctx.events.emit("battle-royale:eliminated", {
       entityId,
       killerId,
@@ -263,6 +275,7 @@ export async function setup(ctx) {
       alive,
       placement,
       total,
+      ...(willAutoRespawn ? { autoRespawn: true } : {}),
       ...(reason ? { reason } : {}),
     });
     emitRemaining(alive);
@@ -428,6 +441,7 @@ export async function setup(ctx) {
     placementOf(entityId) { return placements.get(entityId) ?? null; },
     redeploy,
     forfeit,
+    setAutoRespawnCheck(fn) { autoRespawnCheck = typeof fn === "function" ? fn : null; },
     canAct() { return phase === "active"; },
     isActive() { return phase === "active"; },
     zoneSteeringTarget(entityId, now = Date.now()) {

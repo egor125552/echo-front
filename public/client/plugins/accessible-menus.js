@@ -634,6 +634,8 @@ export async function setup(ctx) {
     const sniperOwned = Boolean(shopState.sniperOwned ?? self?.weapons?.includes?.("sniper"));
     const cannonOwned = Boolean(shopState.cannonOwned ?? specialOps.hasCannon ?? self?.weapons?.includes?.("cannon"));
     const deadMates = Array.isArray(shopState.deadTeammates) ? shopState.deadTeammates : [];
+    const deadPlayers = Array.isArray(shopState.deadPlayers) ? shopState.deadPlayers : [];
+    const reviveCost = Number(shopState.revivePlayerCost ?? prices.buyback) || 1500;
     const turboPurchased = Number(shopState.turboPurchasedCount ?? self?.turboPurchasedCount) || 0;
     const turboLimit = Number(shopState.turboPurchaseLimit ?? self?.turboPurchaseLimit) || 3;
     const turboLeftToBuy = Math.max(0, turboLimit - turboPurchased);
@@ -652,6 +654,24 @@ export async function setup(ctx) {
       items.push({
         label: `Выкупить напарника (${mate.name || "Напарник"}) — ${buybackCost} долларов`,
         action: () => queueBuy("buyback", mate.id),
+      });
+    }
+    if (deadPlayers.length > 1) {
+      items.push({
+        label: `Вернуть всех погибших игроков (${deadPlayers.length}) — ${reviveCost * deadPlayers.length} долларов`,
+        action: () => queueBuy("revive-players"),
+      });
+    }
+    for (const player of deadPlayers) {
+      items.push({
+        label: `Вернуть игрока (${player.name || "Игрок"}) — ${reviveCost} долларов`,
+        action: () => queueBuy("revive-players", player.id),
+      });
+    }
+    if (deadPlayers.length === 0) {
+      items.push({
+        label: "Вернуть игроков (все игроки живы)",
+        action: () => announce("Все игроки сейчас живы."),
       });
     }
     for (const offer of shopState.offers ?? []) {
@@ -1526,6 +1546,7 @@ export async function setup(ctx) {
         "limit-reached": `Достигнут предел покупок: ${p.limit ?? 3}.`,
         "capacity-full": "С собой уже максимум этого предмета.",
         "no-dead-teammate": "Все напарники сейчас живы.",
+        "no-dead-players": "Все игроки сейчас живы.",
         "too-far": "Вы отошли от магазина.",
         "already-owned": "Транспорт уже куплен.",
         "requires-vehicle": "Сначала купите транспорт с пультом.",

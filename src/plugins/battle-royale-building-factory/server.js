@@ -1,5 +1,6 @@
 import { gameWallPanels } from "../../game/game-wall-panels.js";
 import { BATTLE_ROYALE_BUILDINGS } from "../../config/battle-royale-buildings.js";
+import { isPluginFeatureEnabled } from "../../config/plugin-flags.js";
 
 export const manifest = {
   id: "battle-royale-building-factory",
@@ -953,7 +954,10 @@ export async function setup(ctx) {
       && finite(position.z) <= finite(b.maxZ) + padding;
   };
 
-  for (const spec of BATTLE_ROYALE_BUILDINGS) createBuilding(spec);
+  for (const spec of BATTLE_ROYALE_BUILDINGS) {
+    if (spec.id === "residence" && !isPluginFeatureEnabled("electroResidence")) continue;
+    createBuilding(spec);
+  }
 
   ctx.services.provide("building-factory", {
     createBuilding,

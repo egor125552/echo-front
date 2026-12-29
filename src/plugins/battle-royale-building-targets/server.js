@@ -213,12 +213,18 @@ export async function setup(ctx) {
     const previousAngle = finite(transform.angle);
     const angle = angleTo(transform, facePosition);
     transform.angle = angle;
+    const doorId = target.metadata?.arrivalDoorId ?? null;
+    const door = doorId
+      ? (map.doors ?? []).find((entry) => entry && String(entry.id) === String(doorId)) ?? null
+      : null;
     ctx.events.emit("navigation:arrival-aligned", {
       entityId,
       targetId,
       targetName: target.name,
       targetKind: target.kind,
-      doorId: target.metadata?.arrivalDoorId ?? null,
+      doorId,
+      doorName: door?.name ?? null,
+      doorClosed: Boolean(door && !door.open && !door.destroyed),
       facePosition: point(facePosition),
       previousAngle,
       angle,

@@ -59,6 +59,60 @@ function capitalizeFirst(text) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+export function interactActionForProfile(profile = "auto") {
+  switch (profile) {
+    case "touch-gestures":
+      return "Сделай одно короткое касание одним пальцем";
+    case "touch-buttons":
+      return "Нажми кнопку Взаимодействовать";
+    case "keyboard":
+      return "Нажми E";
+    case "gamepad-playstation":
+      return "Коротко нажми Треугольник";
+    case "gamepad-standard":
+      return "Коротко нажми кнопку Y";
+    default:
+      return "Нажми E на клавиатуре или кнопку Взаимодействовать";
+  }
+}
+
+export function formatClosedDoorPrompt(profile = "auto") {
+  return `Перед тобой закрытая дверь. ${interactActionForProfile(profile)}, чтобы открыть.`;
+}
+
+export function formatBlockedMovementAnnouncement(payload = {}, profile = "auto") {
+  const kind = String(payload?.kind ?? "");
+  if (kind === "building-door") {
+    return formatClosedDoorPrompt(profile);
+  }
+  if (kind === "crate" || kind === "loot-crate") {
+    return `Перед тобой ящик. ${interactActionForProfile(profile)}, чтобы открыть.`;
+  }
+  if (kind === "vehicle-presence") {
+    const label = payload?.objectName || "машина";
+    return `Перед тобой ${label}. ${interactActionForProfile(profile)}, чтобы сесть.`;
+  }
+  if (kind === "world-boundary") {
+    return "Здесь пройти нельзя. Граница мира";
+  }
+  return payload?.speech || "Здесь пройти нельзя. Стена";
+}
+
+export function formatBattleRoyaleWelcomeAnnouncement(profile = "auto") {
+  switch (profile) {
+    case "touch-buttons":
+      return "Королевская битва. Подготовка к высадке. Используй экранные кнопки для движения, стрельбы и взаимодействия. Кнопка Карта вверху экрана открывает список целей, кнопка Автоведение ведёт к выбранной точке.";
+    case "touch-gestures":
+      return "Королевская битва. Подготовка к высадке. Один палец — движение, два пальца влево-вправо — камера, короткое касание одним пальцем — открыть дверь или ящик, два пальца — перезарядка, три пальца — огонь. Смах двумя пальцами вниз или кнопка Карта вверху — выбор цели.";
+    case "gamepad-playstation":
+      return "Королевская битва. Подготовка к высадке. Левый стик — движение, правый — камера, Крестик — бег и парашют, R2 — огонь, Квадрат — перезарядка, короткий Треугольник — открыть дверь или ящик, удержание Треугольника — броня, Share — Карта, R3 — автоведение.";
+    case "gamepad-standard":
+      return "Королевская битва. Подготовка к высадке. Левый стик — движение, правый — камера, A — бег и парашют, RT — огонь, X — перезарядка, короткая Y — открыть дверь или ящик, удержание Y — броня, View — Карта, R3 — автоведение.";
+    default:
+      return "Королевская битва. Подготовка к высадке. Стрелки — движение. Shift — бег. X — огонь. R — ручная перезарядка, пустой магазин перезаряжается сам. B — установить доступные бронепластины, можно двигаться. E — открыть дверь или ящик. M — Карта, Y — автоведение. Удерживайте Z и нажимайте стрелки влево или вправо для смены оружия.";
+  }
+}
+
 export const manifest = {
   id: "announcer",
   requires: ["cloudflare-session", "speech-settings"],
@@ -67,6 +121,9 @@ export const manifest = {
 export async function setup(ctx) {
   const network = ctx.services.get("network");
   const speech = ctx.services.get("speech");
+  const controlProfileService = ctx.services.has?.("control-profile")
+    ? ctx.services.get("control-profile")
+    : null;
   const live = document.querySelector("#announcer");
   let lastMessage = "";
   let team = 0;
@@ -84,6 +141,12 @@ export async function setup(ctx) {
   let lastCannonRangeAnnounceAt = -Infinity;
   const announcedBuildingStage = new Map();
   const lastBotKillfeedByKiller = new Map();
+  const lastBlockedByKey = new Map();
+  const BLOCKED_ANNOUNCE_COOLDOWN_MS = 2200;
+
+  function activeControlProfile() {
+    return controlProfileService?.effectiveProfile ?? "auto";
+  }
 
   function perfNow() {
     return typeof performance !== "undefined" && typeof performance.now === "function"
@@ -120,12 +183,13 @@ export async function setup(ctx) {
     lastZoneWarningAt = 0;
     lastFireWarningAt = -Infinity;
     announcedBuildingStage.clear();
+    lastBlockedByKey.clear();
     if (network.tutorial) return;
     if (mode === "battle-royale") {
       announce(
         resumed
           ? "Королевская битва продолжена"
-          : "Королевская битва. Подготовка к высадке. Стрелки — движение. Shift — бег. X — огонь. R — ручная перезарядка, пустой магазин перезаряжается сам. B — установить доступные бронепластины, можно двигаться. E — открыть дверь или ящик. Удерживайте Z и нажимайте стрелки влево или вправо для смены оружия.",
+          : formatBattleRoyaleWelcomeAnnouncement(activeControlProfile()),
         { interrupt: true },
       );
       return;
@@ -198,13 +262,16 @@ export async function setup(ctx) {
   });
 
   ctx.events.on("game:event", (packet) => {
-    if (network.tutorial) return;
     const payload = packet.payload ?? {};
 
     if (packet.event === "movement:blocked" && payload.recipientId === network.playerId) {
+      const blockKey = `${payload.kind ?? "wall"}:${payload.objectId ?? ""}`;
+      const nowMs = perfNow();
+      const prevAt = lastBlockedByKey.get(blockKey) ?? -Infinity;
+      if (nowMs - prevAt < BLOCKED_ANNOUNCE_COOLDOWN_MS) return;
+      lastBlockedByKey.set(blockKey, nowMs);
       announce(
-        payload.speech
-          || (payload.kind === "world-boundary" ? "Здесь пройти нельзя. Граница мира" : "Здесь пройти нельзя. Стена"),
+        formatBlockedMovementAnnouncement(payload, activeControlProfile()),
         {
           interrupt: true,
           repeat: true,
@@ -212,6 +279,23 @@ export async function setup(ctx) {
       );
       return;
     }
+
+    if (packet.event === "navigation:arrival-aligned" && payload.entityId === network.playerId && payload.doorClosed) {
+      const blockKey = `building-door:${payload.doorId ?? ""}`;
+      lastBlockedByKey.set(blockKey, perfNow());
+      announce(formatClosedDoorPrompt(activeControlProfile()), {
+        interrupt: false,
+        repeat: true,
+      });
+      return;
+    }
+
+    if (packet.event === "world:door" && payload.entityId === network.playerId) {
+      announce(payload.open ? "Дверь открыта" : "Дверь закрыта", { interrupt: false, repeat: true });
+      return;
+    }
+
+    if (network.tutorial) return;
 
     if (packet.event === "armor:changed" && payload.entityId === network.playerId) {
       const next = Number(payload.platesRemaining);
@@ -312,11 +396,13 @@ export async function setup(ctx) {
       return;
     }
 
-    if (packet.event === "entity:respawned" && payload.entityId === network.playerId && mode !== "battle-royale") {
+    if (packet.event === "entity:respawned" && payload.entityId === network.playerId) {
       lastArmorPlates = null;
       lastArmorReserve = null;
       lastArmorReserveCapacity = null;
-      announce("Вы снова в бою", { interrupt: true });
+      if (mode !== "battle-royale") {
+        announce("Вы снова в бою", { interrupt: true });
+      }
     }
 
     if (packet.event === "weapon:selected" && payload.entityId === network.playerId) {
@@ -351,12 +437,19 @@ export async function setup(ctx) {
       if (packet.event === "battle-royale:started") announce("Падение началось", { interrupt: true });
       if (packet.event === "battle-royale:remaining") announce(`Осталось ${payload.alive} игроков`, { interrupt: false, repeat: true });
       if (packet.event === "battle-royale:eliminated" && payload.entityId === network.playerId) {
-        const placement = Number(payload.placement);
-        const killerNote = payload.killerIsHuman && payload.killerId !== network.playerId
-          ? ` Вас уничтожил ${humanNominative(payload.killerName)}.`
-          : "";
-        const placementText = Number.isFinite(placement) ? `Вы выбыли.${killerNote} ${placement}-е место` : `Вы выбыли.${killerNote}`;
-        announce(`${placementText}. Можно наблюдать за напарниками или нажать кнопку Начать новый матч`, { interrupt: true, repeat: true });
+        if (payload.autoRespawn) {
+          const killerNote = payload.killerIsHuman && payload.killerId !== network.playerId
+            ? ` Вас уничтожил ${humanNominative(payload.killerName)}.`
+            : "";
+          announce(`Вы погибли.${killerNote} Автоматическое возрождение.`, { interrupt: true, repeat: true });
+        } else {
+          const placement = Number(payload.placement);
+          const killerNote = payload.killerIsHuman && payload.killerId !== network.playerId
+            ? ` Вас уничтожил ${humanNominative(payload.killerName)}.`
+            : "";
+          const placementText = Number.isFinite(placement) ? `Вы выбыли.${killerNote} ${placement}-е место` : `Вы выбыли.${killerNote}`;
+          announce(`${placementText}. Можно наблюдать за напарниками или нажать кнопку Начать новый матч`, { interrupt: true, repeat: true });
+        }
       }
       if (packet.event === "battle-royale:zone-damage" && payload.entityId === network.playerId) {
         const now = Date.now();
@@ -372,9 +465,6 @@ export async function setup(ctx) {
             { interrupt: true, repeat: true },
           );
         }
-      }
-      if (packet.event === "world:door" && payload.entityId === network.playerId) {
-        announce(payload.open ? "Дверь открыта" : "Дверь закрыта", { interrupt: false, repeat: true });
       }
       if (packet.event === "loot:picked" && payload.entityId === network.playerId) {
         if (payload.loot === "rifle" || payload.loot === "marksman" || payload.loot === "sniper") {

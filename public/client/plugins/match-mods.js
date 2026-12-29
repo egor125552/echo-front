@@ -76,16 +76,32 @@ export async function setup(ctx) {
     ]);
   }
 
+  function revivePlayers() {
+    const dead=Array.isArray(latest?.mods?.deadPlayers) ? latest.mods.deadPlayers : [];
+    child(dead.length ? "Вернуть игроков" : "Погибших игроков пока нет",[
+      ...(dead.length > 1 ? [item(`Вернуть всех погибших (${dead.length})`,()=>send("revive-players"))] : []),
+      ...dead.map(p=>item(`Вернуть игрока ${p.name || "Игрок"}`,()=>send("revive-players",{target:p.id}))),
+      ...(dead.length === 0 ? [item("Все игроки сейчас живы",()=>announce("Погибших игроков пока нет."))] : []),
+      item("Обновить список",()=>{menus.back();revivePlayers();}),
+    ]);
+  }
+
   const open=menus.registerEquipment("mods",{
     label:"Меню модов",main:true,
     visible:s=>Boolean(net.mods && s?.mods && latest?.mods),
-    build:()=>({id:"mods",title:"Меню модов",items:[
-      ...(latest.mods.following ? [item("Остановить следование за игроком "+latest.mods.following,()=>send("stop"))] : []),
-      ...latest.mods.nearby.map(d=>item("Подобрать. "+d.name,()=>send("pickup",{key:d.id}))),
-      item(net.mode==="battle-royale" ? "Всё из магазина бесплатно" : "Оружие и броня бесплатно",supplies),
-      item("Игроки. Перенос и следование",players),
-      item("Назад",menus.back),
-    ]}),
+    build:()=>{
+      const autoOn=Boolean(latest.mods.autoRespawn);
+      const deadCount=Array.isArray(latest.mods.deadPlayers) ? latest.mods.deadPlayers.length : 0;
+      return {id:"mods",title:"Меню модов",items:[
+        item(autoOn ? "Автоматическое возрождение: Включено" : "Автоматическое возрождение: Выключено",()=>send("toggle-auto-respawn")),
+        item(deadCount > 0 ? `Вернуть игроков (${deadCount})` : "Вернуть игроков",revivePlayers),
+        ...(latest.mods.following ? [item("Остановить следование за игроком "+latest.mods.following,()=>send("stop"))] : []),
+        ...latest.mods.nearby.map(d=>item("Подобрать. "+d.name,()=>send("pickup",{key:d.id}))),
+        item(net.mode==="battle-royale" ? "Всё из магазина бесплатно" : "Оружие и броня бесплатно",supplies),
+        item("Игроки. Перенос и следование",players),
+        item("Назад",menus.back),
+      ]};
+    },
   });
   button.addEventListener("click",open);
   window.addEventListener("keydown",event=>{

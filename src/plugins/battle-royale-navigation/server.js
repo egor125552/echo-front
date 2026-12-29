@@ -1,4 +1,5 @@
 import { isInsideResidenceNoGuidanceZone } from "../../game/special-ops-arsenal.js";
+import { isPluginFeatureEnabled } from "../../config/plugin-flags.js";
 
 export const NAVIGATION_CHECKPOINT_SPACING = 72;
 export const NAVIGATION_CHECKPOINT_REACHED = 5.25;
@@ -770,8 +771,25 @@ export async function setup(ctx) {
     return target;
   }
 
-  function selectNext(playerId, now = Date.now()) {
+  function isTutorialVisibleTarget(target) {
+    if (!target) return false;
+    if (target.id === "warehouse") return true;
+    if (target.kind === "crate") {
+      const crateId = String(target.metadata?.crateId ?? "");
+      return crateId.startsWith("crate-ground-") || crateId.startsWith("crate-upper-");
+    }
+    return false;
+  }
+
+  function browsableTargets(playerId) {
     const targets = availableTargets(playerId);
+    if (!ctx.services.has("battle-royale-tutorial")) return targets;
+    const filtered = targets.filter(isTutorialVisibleTarget);
+    return filtered.length ? filtered : targets;
+  }
+
+  function selectNext(playerId, now = Date.now()) {
+    const targets = browsableTargets(playerId);
     if (!targets.length) {
       emitFor(playerId, "navigation:unavailable", { reason: "no-targets", now });
       return null;
@@ -783,7 +801,7 @@ export async function setup(ctx) {
   }
 
   function selectPrev(playerId, now = Date.now()) {
-    const targets = availableTargets(playerId);
+    const targets = browsableTargets(playerId);
     if (!targets.length) {
       emitFor(playerId, "navigation:unavailable", { reason: "no-targets", now });
       return null;
@@ -827,7 +845,7 @@ export async function setup(ctx) {
   function activate(playerId, target, now = Date.now()) {
     const transform = transformFor(playerId);
     if (!transform || !target) return false;
-    if (isInsideResidenceNoGuidanceZone(transform)) {
+    if (isPluginFeatureEnabled("electroResidence") && isInsideResidenceNoGuidanceZone(transform)) {
       emitFor(playerId, "navigation:warning", {
         reason: "residence-no-guidance",
         targetId: target.id,

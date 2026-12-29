@@ -15,6 +15,16 @@ function publicTarget(target) {
   };
 }
 
+function isTutorialMapTarget(target) {
+  if (!target) return false;
+  if (target.id === "warehouse") return true;
+  if (target.kind === "crate") {
+    const crateId = String(target.metadata?.crateId ?? "");
+    return crateId.startsWith("crate-ground-") || crateId.startsWith("crate-upper-");
+  }
+  return false;
+}
+
 export async function setup(ctx) {
   const navigation = ctx.services.get("navigation");
   const matchApi = ctx.services.get("match-api");
@@ -24,8 +34,17 @@ export async function setup(ctx) {
   matchApi.handleInput = (playerId, input = {}, now = Date.now()) => {
     const requested = String(input.navigationSelectTargetId ?? "").trim();
     if (requested) {
-      const selected = navigation.selectTarget(playerId, requested, now);
-      if (selected && input.navigationActivateSelected) navigation.toggle(playerId, now);
+      const wantsActivate = Boolean(input.navigationActivateSelected || input.navigationTogglePressed);
+      const selected = navigation.selectTarget(playerId, requested, now, { announce: !wantsActivate });
+      if (selected && wantsActivate) {
+        const current = navigation.stateFor?.(playerId, now);
+        if (!current?.active || current.activeTargetId !== selected.id) {
+          navigation.toggle(playerId, now);
+        }
+      }
+      if (input.navigationTogglePressed) {
+        return originalHandleInput(playerId, { ...input, navigationTogglePressed: false }, now);
+      }
     }
     return originalHandleInput(playerId, input, now);
   };
@@ -33,7 +52,12 @@ export async function setup(ctx) {
   matchApi.snapshotFor = (playerId, now = Date.now()) => {
     const run = () => {
       const snapshot = originalSnapshotFor(playerId, now);
-      const items = navigation.availableTargets(playerId).map(publicTarget);
+      const rawTargets = navigation.availableTargets(playerId);
+      const isTutorial = ctx.services.has("battle-royale-tutorial");
+      const visibleTargets = isTutorial
+        ? rawTargets.filter(isTutorialMapTarget)
+        : rawTargets;
+      const items = (visibleTargets.length ? visibleTargets : rawTargets).map(publicTarget);
       return {
         ...snapshot,
         navigation: {

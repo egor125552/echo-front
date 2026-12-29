@@ -198,8 +198,18 @@ export async function setup(ctx) {
     latestNavigation = nextNavigation;
     latestSelf = snapshot?.entities?.find((entity) => entity.id === network.playerId) ?? null;
 
-    if (selectedId && selectedId !== lastSelectedId) {
-      announce(`${selected.name || "Цель"}. ${roundedMeters(selected.distance)} метров. Enter — выбрать.`);
+    if (selectedId && selectedId !== lastSelectedId && selectedId !== activeId) {
+      const profile = ctx.services.has?.("control-profile")
+        ? ctx.services.get("control-profile")?.effectiveProfile
+        : "auto";
+      const confirmHint = profile === "gamepad-playstation" || profile === "gamepad-standard"
+        ? "Крестовина вниз — маршрут."
+        : (profile === "touch-buttons"
+          ? "Открой кнопку Карта вверху экрана для запуска."
+          : (profile === "touch-gestures"
+            ? "Смах двумя пальцами вниз — Карта."
+            : "Enter — выбрать."));
+      announce(`${selected.name || "Цель"}. ${roundedMeters(selected.distance)} метров. ${confirmHint}`);
     }
 
     if (activeId && activeId !== lastActiveId) {

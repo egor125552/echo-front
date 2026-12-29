@@ -1,6 +1,7 @@
 import { getSharedTacticalCombatNet } from "../../ai/tactical-combat-net.js";
 import { getSharedTacticalNodeGrid } from "../../ai/tactical-node-grid.js";
 import { selectBotStimulantKind } from "../../game/crouch-squad-inventory.js";
+import { isPluginFeatureEnabled } from "../../config/plugin-flags.js";
 
 export const BOT_VISIBLE_MEMORY_MS = 10_000;
 export const BOT_DAMAGE_MEMORY_MS = 12_000;
@@ -984,8 +985,9 @@ export async function setup(ctx) {
       const electroCost = Number(desc?.prices?.electroDrop) || 3000;
       const nukeCost = Number(desc?.prices?.miniNuke) || 2500;
       const hasDeadSquadmates = Boolean(desc?.deadTeammates?.length > 0);
+      const electroAllowed = isPluginFeatureEnabled("electroLukashenko");
       const wantsShopVisit = (hasDeadSquadmates && cash >= buybackCost)
-        || (!botEntity.electroLukashenko && cash >= electroCost)
+        || (electroAllowed && !botEntity.electroLukashenko && cash >= electroCost)
         || cash >= nukeCost;
       if (wantsShopVisit) {
         const safeShops = (shopService.stations?.() ?? []).filter((st) => {
