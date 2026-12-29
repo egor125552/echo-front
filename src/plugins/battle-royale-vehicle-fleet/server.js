@@ -1426,6 +1426,7 @@ export async function setup(ctx) {
       const dist = Math.hypot(dx, (body.y - oy) * 0.5, dz);
       const isDirect = directVehicleId === entry.id;
       if (!isDirect && dist > radius) continue;
+      if (options.spare?.(entry.id,entry.driverId)) continue;
       const falloff = isDirect ? 1 : (1 - clamp(dist / radius, 0, 1) * 0.55);
       const horizLen = Math.hypot(dx, dz);
       let dirX = horizLen > 0.25 ? dx / horizLen : (Number(direction?.x) || 0.7);

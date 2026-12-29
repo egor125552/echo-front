@@ -1,14 +1,14 @@
 export const manifest = {
   id: "social-ragdoll-protection",
   version: "1.2.0",
-  requires: ["social", "health", "battle-royale-fleet-pedestrian-ragdoll"],
+  requires: ["social", "health", "combat", "battle-royale-fleet-pedestrian-ragdoll"],
   capabilities: ["services.consume", "events.on", "events.emit"],
 };
 
 const FRIEND_VEHICLE_PROTECTION_MS = 6500;
 
 export async function setup(ctx) {
-  const social = ctx.services.get("social");
+  const combat = ctx.services.get("combat");
   const health = ctx.services.get("health");
   const recentVehicleHits = new Map();
 
@@ -31,7 +31,7 @@ export async function setup(ctx) {
       if (
         recent
         && now <= recent.expiresAt
-        && social.protectsFriendlyRam?.(recent.driverId, targetId)
+        && combat.friendly(recent.driverId, targetId)
       ) {
         ctx.events.emit("combat:friend-protected", {
           attackerId: recent.driverId,

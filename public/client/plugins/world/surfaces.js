@@ -30,8 +30,9 @@ function tile(size,rand,paint){
   return map;
 }
 
-export function groundDetail(mat,size,rand){
+export function groundDetail(mat,size,rand,light){
   const map=tile(512,rand,(x,y,a,b,c,d)=>173+72*a+74*b+68*c+58*d+88*(rand()-.5));
+  if(light)map.anisotropy=1;
   const g=map.image.getContext("2d");
   // Litter, blades, pebbles and their contact shadows at foot scale.
   for(let i=0;i<17600;i++){
@@ -61,6 +62,7 @@ export function groundDetail(mat,size,rand){
 
 export function materialDetail(mat,rand){
   const map=tile(256,rand,(x,y,a,b,c,d)=>181+a*39+b*66+c*58+d*56+(rand()-.5)*94);
+  map.anisotropy=1;
   // Project along the local face using actual instance dimensions. The pattern
   // stays attached to turning vehicles, sleeves and doors as they move.
   mat.onBeforeCompile=shader=>{
@@ -97,9 +99,9 @@ export function cloudMap(rand){
 
 // A continuous alpine skyline. Each angular sample is shared between bands
 // so the ridges meet, with snow confined to the high exposed slopes.
-export function ridges(scene,br,rand){
+export function ridges(scene,br,rand,light){
   const radius=br?1670:236;
-  const pts=[],colors=[],n=384;
+  const pts=[],colors=[],n=light?160:384;
   const weather=noise(18,rand),rocks=noise(73,rand),fine=noise(207,rand);
   const rows=[];
   for(let j=0;j<=10;j++){

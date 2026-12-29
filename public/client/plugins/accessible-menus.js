@@ -497,13 +497,13 @@ export async function setup(ctx) {
       title: "Настройки комнаты. Вы главный организатор",
       items: [
         {
-          label: `Защита друзей от тарана: ${enabled ? "включена" : "выключена"}`,
+          label: `Защита друзей от толчка машиной: ${enabled ? "включена" : "выключена"}`,
           action: () => {
             const next = !friendRamProtectionEnabled();
             pendingRoomRule = { key: "friendRamProtection", value: next };
             if (latestSnapshot?.social?.rules) latestSnapshot.social.rules.friendRamProtection = next;
             ctx.events.emit("input:changed", { reason: "social:room-rule:friendRamProtection" });
-            announce(`Защита друзей от тарана ${next ? "включена" : "выключена"}.`);
+            announce(`Защита от толчка ${next ? "включена" : "выключена"}. Урон друзьям всегда отключён.`);
             screen = roomSettingsScreen();
             index = 0;
             render();

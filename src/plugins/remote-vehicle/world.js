@@ -29,7 +29,7 @@ export function createWorld(ctx) {
     const owner = entities.get(id), target = entities.get(other);
     return id === other || !owner || !target || (teams.teamOf(id) > 0 && teams.teamOf(id) === teams.teamOf(other))
       || Boolean(owner.squadId && owner.squadId === target.squadId)
-      || social.eitherFriend(id, other);
+      || social.protectsFriendlyFire(id, other) || service("combat").shielded(other);
   }
   function enemy(id, other) {
     const e = entities.get(other);
@@ -72,6 +72,7 @@ export function createWorld(ctx) {
     }
     const p = pos(id), d = Math.hypot(p.x - center.x, p.z - center.z);
     const angle = d < .1 ? pos(owner).angle : Math.atan2(p.x-center.x, center.z-p.z);
+    ctx.events.emit("combat:attack",{entityId:owner,now});
     return ragdoll.trigger(id, { reason, vx: Math.sin(angle)*out, vy: up, vz:-Math.cos(angle)*out,
       allowDowned:true, now, spin: reason === "feedback" ? 8 : 5 });
   }

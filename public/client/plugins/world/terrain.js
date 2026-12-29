@@ -3,12 +3,14 @@ import {groundDetail,cloudMap,ridges} from "./surfaces.js";
 import {seed,tau} from "./models.js";
 
 // Painted terrain atlas. Roads and markings are flush with the physics ground.
-function landscape(br,size){
+function landscape(br,size,light){
   const rnd=seed(356), c=document.createElement("canvas");
-  c.width=c.height=2048;
-  const g=c.getContext("2d");
+  const resolution=light?1024:2048;
+  c.width=c.height=resolution;
+  const g=c.getContext("2d",{willReadFrequently:true});
+  g.scale(resolution/2048,resolution/2048);
   g.fillStyle="#849455";g.fillRect(0,0,2048,2048);
-  for(let i=0;i<20000;i++){
+  for(let i=0;i<(light?7200:20000);i++){
     const r=2+Math.pow(rnd(),6)*125;
     g.fillStyle=["#385e5033","#a5ab6938","#ccb37f32","#51776232","#65885532"][i%5];
     g.beginPath();g.ellipse(rnd()*2048,rnd()*2048,r,r*.49,rnd()*1.8,0,tau);g.fill();
@@ -43,7 +45,7 @@ function landscape(br,size){
     }
   }
   g.resetTransform();
-  const data=g.getImageData(0,0,2048,2048);
+  const data=g.getImageData(0,0,resolution,resolution);
   for(let i=0;i<data.data.length;i+=4){
     const l=(rnd()-.5)*27;
     for(let n=i;n<i+3;n++)data.data[n]+=l;
@@ -51,16 +53,16 @@ function landscape(br,size){
   g.putImageData(data,0,0);
   const texture=new T.CanvasTexture(c);
   texture.colorSpace=T.SRGBColorSpace;
-  texture.anisotropy=4;
+  texture.anisotropy=light?1:4;
   return texture;
 }
 
 export function terrain(scene,models,br,layout,light){
   const edge=br?1000:50, size=2*edge+8;
   const floor=new T.Mesh(new T.PlaneGeometry(size,size),
-    new T.MeshLambertMaterial({map:landscape(br,size)}));
-  groundDetail(floor.material,size,seed(223));
-  ridges(scene,br,seed(479));
+    new T.MeshLambertMaterial({map:landscape(br,size,light)}));
+  groundDetail(floor.material,size,seed(223),light);
+  ridges(scene,br,seed(479),light);
   floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
   const clouds=cloudMap(seed(399));
   const sky=new T.Mesh(new T.SphereGeometry(2900,32,18),new T.ShaderMaterial({
@@ -83,28 +85,31 @@ export function terrain(scene,models,br,layout,light){
     }`
   }));
   sky.material.addEventListener("dispose",()=>clouds.dispose());
-  sky.renderOrder=-2;scene.add(sky);
-  const rnd=seed(646), scenery=models.batch(), buildings=models.batch(), grass=models.batch();
-  const {part,push,pop}=scenery;
-  function pine(x,z,h){
+  sky.renderOrder=5;scene.add(sky);
+  const rnd=seed(646), buildings=models.batch(), grass=models.batch();
+  function pine(part,x,z,h){
     part("tube",0x634f3d,x,h*.23,z,h*.069,h*.5,h*.07);
-    for(let i=0;i<5;i++){
+    for(let i=0;i<5;i+=light&&br?2:1){
       const radius=h*(.41-i*.052),y=h*(.32+.133*i);
       const tint=[0x213f36,0x294e3b,0x2e5b42,0x38684c,0x467655][i];
       part("peak",tint,x,y,z,radius,h*.37,radius*.92,0,rnd()*5,(rnd()-.5)*.24);
-      if(!light || !br)for(let j=0;j<3;j++){
+      if(!light)for(let j=0;j<3;j++){
         const a=i*2.35+j*2.09;
         part("peak",tint,x+Math.sin(a)*radius*.26,y-h*.09,z+Math.cos(a)*radius*.26,
           radius*.4,h*(.18+rnd()*.09),radius*.47,-.5,a,.1);
       }
     }
   }
-  for(let k=0;k<4;k++){
+  // Cull distant sections of the perimeter independently.
+  const chunks=br?4:2;
+  for(let k=0;k<4;k++)for(let section=0;section<chunks;section++){
+    const scenery=models.batch();
+    const {part,push,pop}=scenery;
     push(0,0,0,0,k*Math.PI/2);
-    const n=light?(br?47:38):(br?180:90);
-    for(let i=0;i<n;i++)pine((rnd()-.5)*edge*2.7,-edge-4-rnd()*(br?145:34),5+rnd()*(br?38:14));
+    const n=light?(br?42:36):(br?120:75);
+    for(let i=section;i<n;i+=chunks)pine(part,((section+rnd())/chunks-.5)*edge*2.7,-edge-4-rnd()*(br?145:34),5+rnd()*(br?38:14));
     const units=br?80:20,w=edge*2/units;
-    for(let i=0;i<units;i++){
+    for(let i=section*units/chunks;i<(section+1)*units/chunks;i++){
       const x=-edge+(i+.5)*w;
       part("box",i%2?0x63767b:0x768584,x,1.16,-edge,w-.035,2.32,br?2:1);
       part("box",0x37484e,x,2.28,-edge,w,.17,br?2.04:1.04);
@@ -118,8 +123,8 @@ export function terrain(scene,models,br,layout,light){
       }
     }
     pop();
+    scenery.finish();
   }
-  scenery.finish();
   let gx,gz;
   function meadow(p){
     if(p.y>28||p.y<-.5){grass.clear();grass.finish();gx=undefined;return;}
@@ -237,7 +242,12 @@ export function terrain(scene,models,br,layout,light){
   }
   function trace(origin,dir,range){
     ray.set(origin,dir);
+    const endX=origin.x+dir.x*range,endY=origin.y+dir.y*range,endZ=origin.z+dir.z*range;
+    const minX=Math.min(endX,origin.x),maxX=Math.max(endX,origin.x),
+      minY=Math.min(endY,origin.y),maxY=Math.max(endY,origin.y),
+      minZ=Math.min(endZ,origin.z),maxZ=Math.max(endZ,origin.z);
     for(const box of walls){
+      if(box.max.x<minX||box.min.x>maxX||box.max.z<minZ||box.min.z>maxZ||box.max.y<minY||box.min.y>maxY)continue;
       if(ray.intersectBox(box,hit))range=Math.min(range,hit.distanceTo(origin));
     }
     for(const box of obstructions){

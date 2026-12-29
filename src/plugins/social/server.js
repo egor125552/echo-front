@@ -91,10 +91,20 @@ export async function setup(ctx) {
     return isFriend(a, b) || isFriend(b, a);
   }
 
+  // A recruited bot fights on behalf of its human squad leader.
+  function allied(a, b) {
+    if (!a || !b || a === b) return false;
+    const one = entities.get(a), two = entities.get(b);
+    if (((one?.bot || one?.botParachutist) && !one.humanSquad) ||
+        ((two?.bot || two?.botParachutist) && !two.humanSquad)) return false;
+    const leaderA = one?.humanSquad || a, leaderB = two?.humanSquad || b;
+    return leaderA === leaderB || eitherFriend(leaderA, leaderB);
+  }
+
   function setRoomRule(requesterId, key, value) {
     ensureHost();
     if (!requesterId || requesterId !== hostId) return false;
-    if (!(key in rules)) return false;
+    if (key !== "friendRamProtection") return false;
     const next = Boolean(value);
     if (rules[key] === next) return true;
     rules[key] = next;
@@ -140,10 +150,10 @@ export async function setup(ctx) {
     roomRules() { return { ...rules }; },
     isHost(playerId) { return ensureHost() === playerId; },
     protectsFriendlyFire(attackerId, targetId) {
-      return rules.friendFireProtection !== false && isFriend(attackerId, targetId);
+      return allied(attackerId, targetId);
     },
     protectsFriendlyRam(driverId, targetId) {
-      return rules.friendRamProtection !== false && isFriend(driverId, targetId);
+      return rules.friendRamProtection !== false && allied(driverId, targetId);
     },
   });
 }

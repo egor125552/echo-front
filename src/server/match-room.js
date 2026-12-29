@@ -512,7 +512,7 @@ export class MatchRoom extends DurableObject {
     try {
       const previousStepAt = this.lastStepAt;
       this.cleanupDisconnectedHumans(now);
-      const result = advanceSimulation(this.game, previousStepAt, now);
+      const result = advanceSimulation(this.game, previousStepAt, now, { carryRemainder: true });
       this.lastStepAt = result.lastStepAt;
       const sample = this.recordTickDiagnostics(now, startedAt, result);
       sample.gapMs = Math.max(0, now - previousStepAt);

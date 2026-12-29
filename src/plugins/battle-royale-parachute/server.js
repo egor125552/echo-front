@@ -671,11 +671,11 @@ export async function setup(ctx) {
         transform.stepDistance = 0;
 
         const damage = impactDamage(impactSpeed);
-        state.lastLandingDamage = damage;
         const damageResult = damage > 0
           ? health.applyDamage(entity.id, damage, { weaponId: "fall-impact", now })
           : { applied: 0, killed: false };
 
+        state.lastLandingDamage = damageResult.applied;
         ctx.events.emit("parachute:landed", {
           entityId: entity.id,
           x: transform.x,

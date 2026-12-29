@@ -34,6 +34,7 @@ export function createSystems(ctx,w,states) {
       w.sound(id,"confirm");
     }
     if (s.aim === 1) {
+      ctx.events.emit("combat:attack",{entityId:id,now});
       s.nextShot = now + 190;
       s.charge -= 1.15;
       w.sound(id, s.shot++ % 2 ? "shot-a" : "shot-b", p, 130);
@@ -119,6 +120,7 @@ export function createSystems(ctx,w,states) {
       if (w.ragdoll.isActive(t.id) || w.airborne(t.id) || !w.clear(id,t.id)) continue;
       if ((s.rammed.get(t.id) ?? 0) > now) continue;
       s.rammed.set(t.id,now+1200);
+      ctx.events.emit("combat:attack",{entityId:id,now});
       if (s.destroy) w.combat.damage(t.id,260,{attackerId:id,weaponId:"ram",now});
       if (w.enemy(id,t.id)) w.launch(id,t.id,p,9,21,now);
       count++;

@@ -27,22 +27,26 @@ export async function setup(ctx) {
     ctx.events.emit("feedback:sound", extra ? { recipientId, key, ...extra } : { recipientId, key });
   }
 
+  function friendly(attacker, target) {
+    if (!attacker || !target || attacker === target) return false;
+    const team = teams?.teamOf(attacker);
+    return (team > 0 && team === teams.teamOf(target))
+      || Boolean(social?.protectsFriendlyFire(attacker, target));
+  }
+  function shielded(target, now) {
+    return ctx.services.has("landing-protection")
+      && ctx.services.get("landing-protection").isProtected(target, now);
+  }
+  function protectedTarget(attacker, target, now) {
+    return friendly(attacker, target) || shielded(target, now);
+  }
   ctx.services.provide("combat", {
+    friendly, shielded, protectedTarget,
     damage(targetId, amount, source = {}) {
       const attackerId = source.attackerId ?? null;
       const now = source.now ?? Date.now();
       const weaponId = source.weaponId ?? null;
-      const sameTeam = Boolean(
-        attackerId
-        && targetId
-        && attackerId !== targetId
-        && weaponId !== "bleed-out"
-        && weaponId !== "zone"
-        && (teams?.teamOf?.(attackerId) ?? 0) > 0
-        && teams.teamOf(attackerId) === teams.teamOf(targetId),
-      );
-
-      if (sameTeam || (attackerId && social?.protectsFriendlyFire?.(attackerId, targetId))) {
+      if (friendly(attackerId, targetId)) {
         ctx.events.emit("combat:friend-protected", {
           attackerId,
           targetId,
@@ -60,6 +64,9 @@ export async function setup(ctx) {
         };
       }
 
+      if (shielded(targetId, now)) {
+        return {applied:0, killed:false, armorAbsorbed:0, armorBroke:false, spawnProtected:true, friendProtected:false};
+      }
       const packet = {
         targetId,
         amount,

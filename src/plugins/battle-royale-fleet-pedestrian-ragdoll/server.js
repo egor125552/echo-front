@@ -71,15 +71,20 @@ export async function setup(ctx) {
     return originalRemoveCharacter(entityId);
   };
 
+  function movementStates() {
+    return vehicles.trafficSnapshot?.() ?? vehicles.snapshot?.() ?? [];
+  }
+
   function detectFleetPedestrianHits(now, beforeFleet = [], contactForceCursor = 0) {
     const beforeById = new Map(beforeFleet.map((vehicle) => [vehicle.id, vehicle]));
-    const afterFleet = typeof vehicles.snapshot === "function" ? vehicles.snapshot() : [];
+    const afterFleet = movementStates();
 
     for (const vehicle of afterFleet) {
       if (!vehicle?.id) continue;
       const before = beforeById.get(vehicle.id);
       const impactDriverId = vehicle.driverId ?? before?.driverId ?? null;
       const impactSpeed = Math.max(speedOf(before), speedOf(vehicle));
+      if (impactSpeed < FORCE_BACKED_MIN_SPEED) continue;
 
       const body = physics.dynamicBody(vehicle.id);
       if (!body) continue;
@@ -101,6 +106,13 @@ export async function setup(ctx) {
           || ragdoll.isActive(entityId)) return;
         const entity = entities.get(entityId);
         if (!entity?.alive) return;
+        const combat = ctx.services.get("combat");
+        if (combat.shielded(entityId, now)) return;
+        if (impactDriverId && combat.friendly(impactDriverId, entityId)) {
+          const social = ctx.services.get("social");
+          if (social.protectsFriendlyRam(impactDriverId,entityId)
+              || !social.protectsFriendlyFire(impactDriverId,entityId)) return;
+        }
         if (!pairHasActualContact(world, chassisCollider, other)) return;
 
         const key = hitKey(vehicle.id, entityId);
@@ -205,7 +217,7 @@ export async function setup(ctx) {
 
   const originalTickPhysics = vehicles.tickPhysics.bind(vehicles);
   vehicles.tickPhysics = (dt, now = Date.now()) => {
-    const beforeFleet = typeof vehicles.snapshot === "function" ? vehicles.snapshot() : [];
+    const beforeFleet = movementStates();
     const contactForceCursor = typeof physics.contactForceCursor === "function" ? physics.contactForceCursor() : 0;
     const result = originalTickPhysics(dt, now);
     detectFleetPedestrianHits(now, beforeFleet, contactForceCursor);

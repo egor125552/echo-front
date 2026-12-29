@@ -9,6 +9,7 @@ export async function setup(ctx) {
   const live = document.querySelector("#announcer");
   let mode = "tdm";
   let lastWarningAt = 0;
+  let shield=0;
 
   function say(text, { interrupt = true } = {}) {
     if (!text) return;
@@ -20,6 +21,18 @@ export async function setup(ctx) {
 
   ctx.events.on("network:welcome", ({ mode: joinedMode }) => {
     mode = joinedMode === "battle-royale" ? "battle-royale" : "tdm";
+  });
+
+  ctx.events.on("network:disconnected",()=>{shield=0;});
+  ctx.events.on("game:snapshot:raw",s=>{
+    if(mode!=="battle-royale" || network.tutorial)return;
+    const remaining=s.landingShield??0;
+    if(!s.match?.ended){
+      if(shield>5 && remaining>0 && remaining<=5)say("Защита ещё пять секунд.",{interrupt:false});
+      if(shield!==0 && !remaining && s.entities?.some(e=>e.id===network.playerId && e.alive))
+        say("Защита высадки снята.",{interrupt:false});
+    }
+    shield=remaining;
   });
 
   ctx.events.on("game:event", (packet) => {
@@ -71,6 +84,8 @@ export async function setup(ctx) {
       const damage = Math.max(0, Number(payload.damage) || 0);
       if (payload.killed) {
         say(`Удар о поверхность. Скорость ${speed.toFixed(1)} метра в секунду. Смертельное падение.`);
+      } else if (payload.shieldSeconds) {
+        say("Высадка. Защита на "+payload.shieldSeconds+" секунд или до вашей первой атаки.");
       } else if (damage > 0) {
         say(`Высадка завершена. Удар ${speed.toFixed(1)} метра в секунду. Получено ${Math.round(damage)} урона.`);
       } else {

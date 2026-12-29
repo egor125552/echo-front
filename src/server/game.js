@@ -1,3 +1,4 @@
+import * as landingProtection from "../plugins/landing-protection/server.js";
 import * as visualAim from "../plugins/visual-aim/server.js";
 import * as equipment from "../plugins/respawn-equipment/server.js";
 import * as matchMods from "../plugins/match-mods/server.js";
@@ -81,7 +82,11 @@ export async function createEchoFrontGame({ mode = "tdm", tutorial = false, mods
     ? (training ? battleRoyaleTutorialPreset : battleRoyalePreset)
     : (training ? echoFrontTutorialPreset : echoFrontPreset);
   const modded = mods === true && !training;
-  const host = await new PluginHost({ plugins: [...preset, visualAim, ...(training ? [] : [equipment]), ...(modded ? [matchMods] : [])] }).start();
+  const plugins = [...preset, visualAim];
+  if (!training) plugins.push(equipment);
+  if (!training && normalizedMode === "battle-royale") plugins.push(landingProtection);
+  if (modded) plugins.push(matchMods);
+  const host = await new PluginHost({ plugins }).start();
   const tutorialService = training
     ? host.services.get(normalizedMode === "battle-royale" ? "battle-royale-tutorial" : "tutorial-session")
     : null;

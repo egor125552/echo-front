@@ -168,6 +168,17 @@ export async function setup(ctx) {
   const entities = ctx.services.get("entities");
   const physics = ctx.services.get("physics");
   const map = ctx.services.get("map");
+  // Stair objects remain live when the destruction system changes a landing.
+  let stairSource, wallCount, stairs;
+  function stairsForMovement() {
+    const walls = map.walls;
+    if (walls !== stairSource || walls.length !== wallCount) {
+      stairSource = walls;
+      wallCount = walls.length;
+      stairs = walls.filter(wall => wall?.kind === "building-stair");
+    }
+    return stairs;
+  }
   const blockedEntities = new Map();
   const botKinematics = new Map();
 
@@ -411,11 +422,11 @@ export async function setup(ctx) {
             Math.sin(transform.angle) * strafe
           ) * distance;
 
-          if (!entity.bot
+          if (!entity.bot && !entity.botParachutist
             && Math.abs(rawForward) >= 0.2
             && Math.abs(rawStrafe) <= 0.08
             && Array.isArray(map.walls)) {
-            const assisted = stairEdgeAssist(transform, { x: dx, z: dz }, map.walls);
+            const assisted = stairEdgeAssist(transform, { x: dx, z: dz }, stairsForMovement());
             dx = assisted.x;
             dz = assisted.z;
           }
@@ -455,7 +466,7 @@ export async function setup(ctx) {
             transform.z = pos.z;
           }
 
-          if (!entity.bot) {
+          if (!entity.bot && !entity.botParachutist) {
             const attempted = { x: dx, y: dy, z: dz };
             const rapierBlockage = blockageFromRapier(attempted, moved);
             const supportCorrection = !rapierBlockage && hasOnlyNavigableSupportCollisions(moved);

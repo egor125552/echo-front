@@ -689,7 +689,17 @@ export async function setup(ctx) {
     return true;
   }
 
+  const friendlyPlayers = new Set();
+  ctx.events.on("network:disconnected", () => friendlyPlayers.clear());
+  ctx.events.on("game:snapshot:raw", snapshot => {
+    friendlyPlayers.clear();
+    for (const entity of snapshot.entities ?? []) {
+      if (entity.friendly && !entity.bot) friendlyPlayers.add(entity.id);
+    }
+  });
+
   function isFriendlyHuman(entityId, entityTeam = 0) {
+    if (friendlyPlayers.has(entityId)) return true;
     if (!entityId || entityId === network.playerId) return true;
     const ownTeam = Number(selfState.team) || 0;
     const otherTeam = Number(entityTeam) || 0;

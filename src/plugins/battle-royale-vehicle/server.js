@@ -583,6 +583,7 @@ export async function setup(ctx) {
     maxSpin = 5.5,
     direction = null,
     directVehicleId = null,
+    spare = null,
     now = Date.now(),
   } = {}) {
     const body = bodyState();
@@ -595,6 +596,7 @@ export async function setup(ctx) {
     const dist = Math.hypot(dx, (body.y - oy) * 0.5, dz);
     const isDirect = directVehicleId === VEHICLE_ID;
     if (!isDirect && dist > Math.max(1, Number(radius) || 28)) return [];
+    if (spare?.(VEHICLE_ID,driverId)) return [];
     const falloff = isDirect ? 1 : (1 - clamp(dist / Math.max(1, Number(radius) || 28), 0, 1) * 0.55);
     const horizLen = Math.hypot(dx, dz);
     let dirX = horizLen > 0.25 ? dx / horizLen : (Number(direction?.x) || 0.7);

@@ -41,11 +41,11 @@ export async function setup(ctx) {
   function setNewMatchVisible(visible) {
     const hidden = !visible;
     if (newMatchButton) {
-      newMatchButton.hidden = hidden;
+      setValue(newMatchButton, "hidden", hidden);
       if (!hidden) newMatchButton.disabled = false;
     }
     if (gestureNewMatchButton) {
-      gestureNewMatchButton.hidden = hidden;
+      setValue(gestureNewMatchButton, "hidden", hidden);
       if (!hidden) gestureNewMatchButton.disabled = false;
     }
   }
@@ -64,35 +64,39 @@ export async function setup(ctx) {
   });
   ctx.events.on("network:error", () => { connection.textContent = "Ошибка соединения"; });
 
-  ctx.events.on("game:snapshot", (snapshot) => {
+  function setValue(element, key, value) {
+    if (element[key] !== value) element[key] = value;
+  }
+
+  ctx.events.on(ctx.services.has("snapshot-smoothing") ? "game:snapshot:raw" : "game:snapshot", (snapshot) => {
     const self = snapshot?.entities?.find((entity) => entity.id === network.playerId);
     if (!self) return;
     const isBr = snapshot.mode === "battle-royale" || snapshot.match?.mode === "battle-royale";
     const observedId = snapshot?.spectator?.active ? snapshot.spectator.targetId : network.playerId;
     const observed = snapshot?.entities?.find((entity) => entity.id === observedId) ?? self;
     if (mode) {
-      mode.textContent = network.tutorial
+      setValue(mode, "textContent", network.tutorial
         ? "Обучение"
-        : (isBr ? "Королевская битва" : "Командный бой") + (network.mods ? " с модами" : "");
+        : (isBr ? "Королевская битва" : "Командный бой") + (network.mods ? " с модами" : ""));
     }
-    team.textContent = isBr
+    setValue(team, "textContent", isBr
       ? (!network.tutorial && Number(self.team) >= 100_000 ? "Ваш отряд" : "каждый сам за себя")
-      : String(self.team || "-");
+      : String(self.team || "-"));
     const personalKills = Math.max(0, Number(self.kills) || 0);
     const squadKills = Math.max(personalKills, Number(self.squadKills) || 0);
-    score.textContent = isBr
+    setValue(score, "textContent", isBr
       ? (squadKills > 0 ? `убийств отряда: ${squadKills} (ваших: ${personalKills})` : "без командного счёта")
-      : `${snapshot.match?.score?.[1] ?? 0} : ${snapshot.match?.score?.[2] ?? 0}`;
-    if (remaining) remaining.textContent = isBr ? String(snapshot.match?.alive ?? "-") : "-";
-    if (location) location.textContent = observed.location ?? "-";
-    if (placement) placement.textContent = isBr && snapshot?.playerPlacement ? String(snapshot.playerPlacement) : "-";
-    if (spectator) spectator.textContent = snapshot?.spectator?.active ? (snapshot.spectator.targetName ?? "активно") : "нет";
+      : `${snapshot.match?.score?.[1] ?? 0} : ${snapshot.match?.score?.[2] ?? 0}`);
+    if (remaining) setValue(remaining, "textContent", isBr ? String(snapshot.match?.alive ?? "-") : "-");
+    if (location) setValue(location, "textContent", observed.location ?? "-");
+    if (placement) setValue(placement, "textContent", isBr && snapshot?.playerPlacement ? String(snapshot.playerPlacement) : "-");
+    if (spectator) setValue(spectator, "textContent", snapshot?.spectator?.active ? (snapshot.spectator.targetName ?? "активно") : "нет");
     if (zone) {
       if (isBr && snapshot.match?.zone) {
         const distance = Math.hypot(observed.x ?? 0, observed.z ?? 0);
         const radius = Number(snapshot.match.zone.radius) || 0;
-        zone.textContent = `${Math.round(radius)} м, вы ${distance <= radius ? "внутри" : "снаружи"}`;
-      } else zone.textContent = "-";
+        setValue(zone, "textContent", `${Math.round(radius)} м, вы ${distance <= radius ? "внутри" : "снаружи"}`);
+      } else setValue(zone, "textContent", "-");
     }
     const WEAPON_LABELS = {
       pistol: "Пистолет",
@@ -102,48 +106,48 @@ export async function setup(ctx) {
       sniper: "Снайперка",
       cannon: "Пушка Смертонос",
     };
-    weapon.textContent = WEAPON_LABELS[self.weapon] ?? "-";
-    ammo.textContent = self.ammo == null ? "-" : `${self.ammo} / ${self.reserve ?? 0}`;
-    health.textContent = self.health == null ? "-" : String(Math.round(self.health));
-    if (self.armor == null) armor.textContent = "нет";
+    setValue(weapon, "textContent", WEAPON_LABELS[self.weapon] ?? "-");
+    setValue(ammo, "textContent", self.ammo == null ? "-" : `${self.ammo} / ${self.reserve ?? 0}`);
+    setValue(health, "textContent", self.health == null ? "-" : String(Math.round(self.health)));
+    if (self.armor == null) setValue(armor, "textContent", "нет");
     else if (self.armorPlates != null && self.armorPlateMax != null) {
       const plating = self.plating ? ", установка" : "";
       const reserve = self.armorReserve != null && self.armorReserveMax != null
         ? `, запас ${self.armorReserve} из ${self.armorReserveMax}`
         : "";
       const satchel = self.armorSatchel ? ", бронесумка" : "";
-      armor.textContent = `${self.armorPlates} из ${self.armorPlateMax} пластин, ${Math.round(self.armor)} брони${reserve}${satchel}${plating}`;
-    } else armor.textContent = String(Math.round(self.armor));
-    if (cash) cash.textContent = isBr ? `${Math.max(0, Number(self.cash) || 0)} $` : "-";
+      setValue(armor, "textContent", `${self.armorPlates} из ${self.armorPlateMax} пластин, ${Math.round(self.armor)} брони${reserve}${satchel}${plating}`);
+    } else setValue(armor, "textContent", String(Math.round(self.armor)));
+    if (cash) setValue(cash, "textContent", isBr ? `${Math.max(0, Number(self.cash) || 0)} $` : "-");
     if (shopButton) {
       const nearbyShop = snapshot?.shop?.nearbyShop ?? null;
-      shopButton.disabled = !isBr || !self.alive || Boolean(self.downed) || !nearbyShop;
-      shopButton.textContent = nearbyShop ? `Магазин (${nearbyShop.name})` : "Магазин";
+      setValue(shopButton, "disabled", !isBr || !self.alive || Boolean(self.downed) || !nearbyShop);
+      setValue(shopButton, "textContent", nearbyShop ? `Магазин (${nearbyShop.name})` : "Магазин");
     }
     if (crouchButton) {
       const crouched = Boolean(self.crouching);
-      crouchButton.setAttribute("aria-pressed", String(crouched));
-      crouchButton.textContent = crouched
+      if (crouchButton.getAttribute("aria-pressed") !== String(crouched)) crouchButton.setAttribute("aria-pressed", String(crouched));
+      setValue(crouchButton, "textContent", crouched
         ? (self.inCover && self.coverLabel ? `Встать (${self.coverLabel})` : "Встать (присел)")
-        : "Присесть / Укрытие";
+        : "Присесть / Укрытие");
     }
     if (gestureCrouchButton) {
       const crouched = Boolean(self.crouching);
-      gestureCrouchButton.setAttribute("aria-pressed", String(crouched));
-      gestureCrouchButton.textContent = crouched ? "Встать" : "Укрытие";
+      if (gestureCrouchButton.getAttribute("aria-pressed") !== String(crouched)) gestureCrouchButton.setAttribute("aria-pressed", String(crouched));
+      setValue(gestureCrouchButton, "textContent", crouched ? "Встать" : "Укрытие");
     }
     const specialOps = snapshot?.specialOps ?? null;
     if (mineButton || gestureMineButton) {
       const mines = Number(specialOps?.mines) || 0;
       const disabled = !isBr || !self.alive || Boolean(self.downed) || mines <= 0;
       if (mineButton) {
-        mineButton.disabled = disabled;
-        mineButton.textContent = `Поставить мину (${mines})`;
+        setValue(mineButton, "disabled", disabled);
+        setValue(mineButton, "textContent", `Поставить мину (${mines})`);
       }
       if (gestureMineButton) {
-        gestureMineButton.hidden = !isBr;
-        gestureMineButton.disabled = disabled;
-        gestureMineButton.textContent = `Мина (${mines})`;
+        setValue(gestureMineButton, "hidden", !isBr);
+        setValue(gestureMineButton, "disabled", disabled);
+        setValue(gestureMineButton, "textContent", `Мина (${mines})`);
       }
     }
     if (nukeButton || gestureNukeButton) {
@@ -151,17 +155,17 @@ export async function setup(ctx) {
       const aiming = Boolean(specialOps?.nukeAiming);
       const disabled = !isBr || !self.alive || Boolean(self.downed) || (!aiming && nukes <= 0);
       if (nukeButton) {
-        nukeButton.disabled = disabled;
-        nukeButton.textContent = aiming
+        setValue(nukeButton, "disabled", disabled);
+        setValue(nukeButton, "textContent", aiming
           ? `Запустить ядерку (${specialOps?.nukeDistance?.meters ?? 105} м)!`
-          : `Мини-ядерка (${nukes})`;
+          : `Мини-ядерка (${nukes})`);
       }
       if (gestureNukeButton) {
-        gestureNukeButton.hidden = !isBr;
-        gestureNukeButton.disabled = disabled;
-        gestureNukeButton.textContent = aiming
+        setValue(gestureNukeButton, "hidden", !isBr);
+        setValue(gestureNukeButton, "disabled", disabled);
+        setValue(gestureNukeButton, "textContent", aiming
           ? `Запуск (${specialOps?.nukeDistance?.meters ?? 105} м)!`
-          : `Ядерка (${nukes})`;
+          : `Ядерка (${nukes})`);
       }
     }
     if (electroModeButton || gestureElectroButton) {
@@ -177,15 +181,15 @@ export async function setup(ctx) {
         ? cannonLabel
         : (specialOps?.electroMode?.shortLabel || "Шок");
       if (electroModeButton) {
-        electroModeButton.disabled = !isBr || !self.alive || !hasAnyModeWeapon;
-        electroModeButton.textContent = cannonActive
+        setValue(electroModeButton, "disabled", !isBr || !self.alive || !hasAnyModeWeapon);
+        setValue(electroModeButton, "textContent", cannonActive
           ? `Смертонос: ${shortLabel}`
-          : (hasElectro ? `Режим шокера: ${shortLabel}` : "Режим оружия");
+          : (hasElectro ? `Режим шокера: ${shortLabel}` : "Режим оружия"));
       }
       if (gestureElectroButton) {
-        gestureElectroButton.hidden = !isBr || !hasAnyModeWeapon;
-        gestureElectroButton.disabled = !isBr || !self.alive || !hasAnyModeWeapon;
-        gestureElectroButton.textContent = cannonActive ? `Пушка: ${shortLabel}` : `Режим: ${shortLabel}`;
+        setValue(gestureElectroButton, "hidden", !isBr || !hasAnyModeWeapon);
+        setValue(gestureElectroButton, "disabled", !isBr || !self.alive || !hasAnyModeWeapon);
+        setValue(gestureElectroButton, "textContent", cannonActive ? `Пушка: ${shortLabel}` : `Режим: ${shortLabel}`);
       }
     }
     if (electroJumpButton || gestureElectroJumpButton) {
@@ -208,14 +212,14 @@ export async function setup(ctx) {
           : (diving ? "Падение с ударом..." : (phase === "cooldown" && cdSec > 0 ? `Суперпрыжок (${cdSec} сек)` : "Суперпрыжок Лукашенко (15с)")));
       const disabled = !isBr || !self.alive || Boolean(self.downed) || !isElectroSuit || diving || (phase === "cooldown" && cdSec > 0);
       if (electroJumpButton) {
-        electroJumpButton.hidden = !isBr || !isElectroSuit;
-        electroJumpButton.disabled = disabled;
-        electroJumpButton.textContent = fullLabel;
+        setValue(electroJumpButton, "hidden", !isBr || !isElectroSuit);
+        setValue(electroJumpButton, "disabled", disabled);
+        setValue(electroJumpButton, "textContent", fullLabel);
       }
       if (gestureElectroJumpButton) {
-        gestureElectroJumpButton.hidden = !isBr || !isElectroSuit;
-        gestureElectroJumpButton.disabled = disabled;
-        gestureElectroJumpButton.textContent = label;
+        setValue(gestureElectroJumpButton, "hidden", !isBr || !isElectroSuit);
+        setValue(gestureElectroJumpButton, "disabled", disabled);
+        setValue(gestureElectroJumpButton, "textContent", label);
       }
     }
     setNewMatchVisible(shouldShowNewMatchButton({

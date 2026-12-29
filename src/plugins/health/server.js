@@ -28,6 +28,12 @@ export async function setup(ctx) {
       const health = ctx.components.get(targetId, "Health");
       const target = entities.get(targetId);
       if (!health || !target?.alive || amount <= 0) return { applied: 0, killed: false };
+      // Physics contacts and parachute impacts can bypass combat entirely.
+      if (source.weaponId !== "zone" && source.weaponId !== "bleed-out" && ctx.services.has("combat")) {
+        const combat = ctx.services.get("combat");
+        if (combat.friendly(source.attackerId, targetId)) return {applied:0, killed:false, friendProtected:true};
+        if (combat.shielded(targetId, source.now)) return {applied:0, killed:false, spawnProtected:true};
+      }
       const before = health.current;
       health.current = Math.max(0, health.current - amount);
       const applied = before - health.current;

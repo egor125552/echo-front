@@ -228,10 +228,20 @@ export async function setup(ctx) {
     if (phase === "ended") return;
     syncTeamMemberships();
     const survivors = aliveEntities();
-    const evaluation = evaluateBattleRoyaleSurvivors(survivors, {
+    let evaluation = evaluateBattleRoyaleSurvivors(survivors, {
       teamOf: teamIdOf,
       teamSizeOf,
     });
+    // Separate friendly squads cannot resolve the last circle by shooting.
+    // Only end when every remaining squad is friendly to every other one.
+    if (!evaluation.ended && survivors.every(e => teamIdOf(e.id) >= 100_000 && (e.humanSquad || !e.bot))) {
+      const leaders = [...new Set(survivors.map(e => e.humanSquad || e.id))];
+      const social = ctx.services.get("social");
+      if (leaders.every((a,i) => leaders.slice(i+1).every(b => social.protectsFriendlyFire(a,b)))) {
+        evaluation = {ended:true, winnerTeam:0, winnerId:survivors.find(e=>!e.bot)?.id ?? survivors[0].id,
+          winnerIds:survivors.map(e=>e.id), squadVictory:true};
+      }
+    }
     if (!evaluation.ended) return;
     if (hasPendingAutoRespawn()) return;
     phase = "ended";

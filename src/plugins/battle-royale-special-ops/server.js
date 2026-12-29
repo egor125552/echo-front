@@ -118,6 +118,12 @@ export async function setup(ctx) {
 
   const vehicles = ctx.services.has("vehicles") ? ctx.services.get("vehicles") : null;
 
+  // Check before armor stripping, vehicle launch, ragdoll or chain selection.
+  function spareCar(owner, now) {
+    return (id,driver) => (driver && combat.protectedTarget(owner, driver, now))
+      || vehicles.passengerIds?.(id)?.some(p => combat.protectedTarget(owner, p, now));
+  }
+
   // Balance tuning: empower human squadmates and prevent random enemy bots from shredding them unfairly
   const originalCombatDamage = combat.damage.bind(combat);
   combat.damage = (targetId, amount, source = {}) => {
@@ -446,6 +452,7 @@ export async function setup(ctx) {
         maxUpVelocity: ball.vehicleUp,
         maxOutVelocity: ball.vehicleOut,
         maxSpin: ball.vehicleSpin,
+        spare: spareCar(ball.ownerId,now),
         direction: { x: ball.vx, z: ball.vz },
         directVehicleId,
         now,
@@ -459,6 +466,7 @@ export async function setup(ctx) {
       if (ball.piercing && ball.piercedEntities.has(target.id) && directEntityId !== target.id) continue;
       const targetTeam = Number(teams.teamOf(target.id)) || 0;
       if (ownerTeam > 0 && targetTeam === ownerTeam) continue;
+      if (combat.protectedTarget(ball.ownerId, target.id, now)) continue;
       const pos = ctx.components.get(target.id, "Transform");
       if (!pos) continue;
       const dx = finite(pos.x) - ix;
@@ -491,7 +499,7 @@ export async function setup(ctx) {
       if (impact.mitigatedByCover) mitigatedCount += 1;
 
       combat.damage(target.id, impact.damage, {
-        attackerId: ball.ownerId,
+        attackerId: ball.ownerId, now,
         weaponId: "cannon",
         distance: Math.round(ball.traveled),
       });
@@ -633,6 +641,7 @@ export async function setup(ctx) {
         if (!target?.alive || target.id === entityId) continue;
         const tTeam = Number(teams.teamOf(target.id)) || 0;
         if (ownerTeam > 0 && tTeam === ownerTeam) continue;
+        if (combat.protectedTarget(entityId, target.id)) continue;
         const tPos = ctx.components.get(target.id, "Transform");
         if (!tPos) continue;
         const dx = finite(tPos.x) - sx;
@@ -659,7 +668,7 @@ export async function setup(ctx) {
     const activeVehicles = typeof vehicles?.snapshot === "function" ? vehicles.snapshot() : [];
     const minVehDot = Math.cos((9.5 * Math.PI) / 180);
     for (const veh of activeVehicles) {
-      if (!veh) continue;
+      if (!veh || spareCar(entityId)(veh.id,veh.driverId)) continue;
       const vx = finite(veh.x);
       const vy = finite(veh.y, 1.1);
       const vz = finite(veh.z);
@@ -1018,6 +1027,7 @@ export async function setup(ctx) {
               maxUpVelocity: ball.vehicleUp,
               maxOutVelocity: ball.vehicleOut,
               maxSpin: ball.vehicleSpin,
+              spare: spareCar(ball.ownerId,now),
               direction: { x: ball.vx, z: ball.vz },
               directVehicleId: vehId,
               now,
@@ -1027,7 +1037,7 @@ export async function setup(ctx) {
           for (const target of aliveList) {
             if (!target?.alive || target.id === ball.ownerId || ball.piercedEntities.has(target.id)) continue;
             const tTeam = Number(teams.teamOf(target.id)) || 0;
-            if (ball.team > 0 && tTeam === ball.team) continue;
+            if ((ball.team > 0 && tTeam === ball.team) || combat.protectedTarget(ball.ownerId, target.id, now)) continue;
             const tPos = ctx.components.get(target.id, "Transform");
             if (!tPos) continue;
             const d = Math.hypot(finite(tPos.x) - hx, finite(tPos.z) - hz);
@@ -1036,7 +1046,7 @@ export async function setup(ctx) {
             splashHits += 1;
             const scale = 1 - (d / 24) * 0.45;
             combat.damage(target.id, Math.round(ball.maxDamage * 0.78 * scale), {
-              attackerId: ball.ownerId,
+              attackerId: ball.ownerId, now,
               weaponId: "cannon",
               distance: Math.round(ball.traveled),
             });
@@ -1085,14 +1095,14 @@ export async function setup(ctx) {
         };
 
         const applyPiercingEntityHit = (target, hitPos) => {
-          if (!target || ball.piercedEntities.has(target.id)) return;
+          if (!target || ball.piercedEntities.has(target.id) || combat.protectedTarget(ball.ownerId, target.id, now)) return;
           ball.piercedEntities.add(target.id);
           ball.wakeHitEntities.add(target.id);
           const hx = finite(hitPos?.x, ball.x);
           const hy = Math.max(0, finite(hitPos?.y, ball.y));
           const hz = finite(hitPos?.z, ball.z);
           combat.damage(target.id, ball.maxDamage, {
-            attackerId: ball.ownerId,
+            attackerId: ball.ownerId, now,
             weaponId: "cannon",
             distance: Math.round(ball.traveled),
           });
@@ -1246,7 +1256,7 @@ export async function setup(ctx) {
         for (const target of aliveList) {
           if (!target.alive || target.id === ball.ownerId || ball.piercedEntities.has(target.id)) continue;
           const tTeam = Number(teams.teamOf(target.id)) || 0;
-          if (ball.team > 0 && tTeam === ball.team) continue;
+          if ((ball.team > 0 && tTeam === ball.team) || combat.protectedTarget(ball.ownerId, target.id, now)) continue;
           const tPos = ctx.components.get(target.id, "Transform");
           if (!tPos) continue;
           const hd = Math.hypot(ball.x - finite(tPos.x), ball.z - finite(tPos.z));
@@ -1274,7 +1284,7 @@ export async function setup(ctx) {
             if (!target.alive || target.id === ball.ownerId) continue;
             if (ball.wakeHitEntities.has(target.id) || ball.piercedEntities.has(target.id)) continue;
             const tTeam = Number(teams.teamOf(target.id)) || 0;
-            if (ball.team > 0 && tTeam === ball.team) continue;
+            if ((ball.team > 0 && tTeam === ball.team) || combat.protectedTarget(ball.ownerId, target.id, now)) continue;
             const tPos = ctx.components.get(target.id, "Transform");
             if (!tPos) continue;
             const dx = finite(tPos.x) - ball.x;
@@ -1286,7 +1296,7 @@ export async function setup(ctx) {
             const proximity = 1 - Math.min(1, hd / wakeR) * 0.5;
             const wakeDmg = Math.round((CANNON_CONFIG.wakeDamage + ball.chargeRatio * 75) * proximity);
             combat.damage(target.id, wakeDmg, {
-              attackerId: ball.ownerId,
+              attackerId: ball.ownerId, now,
               weaponId: "cannon",
               distance: Math.round(ball.traveled),
             });
@@ -1317,6 +1327,7 @@ export async function setup(ctx) {
                   maxUpVelocity: ball.vehicleUp * 0.48,
                   maxOutVelocity: ball.vehicleOut * 0.52,
                   maxSpin: ball.vehicleSpin * 0.65,
+                  spare: spareCar(ball.ownerId,now),
                   direction: { x: ball.vx, z: ball.vz },
                   directVehicleId: veh.id,
                   now,
@@ -1503,6 +1514,7 @@ export async function setup(ctx) {
     const applyBlastToTarget = (target, tPos) => {
       if (!target?.alive || hitIds.has(target.id)) return;
       if (!allowSelfDamage && target.id === ownerId) return;
+      if (combat.protectedTarget(ownerId, target.id, now)) return;
       const res = evaluateBlastDamage(
         { x, y, z },
         tPos,
@@ -1593,6 +1605,7 @@ export async function setup(ctx) {
           maxSpin: 4.5,
           now,
         };
+    vehicleBlastOptions.spare = spareCar(ownerId,now);
     const launchedVehicles = vehicles?.applyBlastImpulse?.({ x, y, z }, vehicleBlastOptions) ?? [];
 
     for (const target of [...entities.all()]) {
@@ -2167,6 +2180,7 @@ export async function setup(ctx) {
           entity.electroJumpFallImmuneUntil = now + 2200;
           electroJumpStates.delete(entityId);
           electroJumpCooldowns.set(entityId, now);
+          ctx.events.emit("combat:attack", {entityId,now});
           detonateBlast({
             kind: "electro-slam",
             ownerId: entityId,
@@ -2513,7 +2527,7 @@ export async function setup(ctx) {
     const shooter = entities.get(payload.shooterId);
     const target = entities.get(payload.targetId);
     if (!shooter || !target) return;
-    if (teams.teamOf(shooter.id) === teams.teamOf(target.id)) return;
+    if (combat.protectedTarget(shooter.id, target.id, now)) return;
 
     const mode = electroModeOf(shooter.id);
     const targetPos = ctx.components.get(target.id, "Transform");
@@ -2557,11 +2571,10 @@ export async function setup(ctx) {
 
     // Chain mode: arc lightning to up to 3 nearby enemies around the primary target + knockback toss!
     if (mode.chainTargets > 0 && targetPos) {
-      const shooterTeam = Number(teams.teamOf(shooter.id)) || 0;
       const nearby = [];
       for (const candidate of entities.all()) {
         if (!candidate?.alive || candidate.id === shooter.id || candidate.id === target.id) continue;
-        if (shooterTeam > 0 && Number(teams.teamOf(candidate.id)) === shooterTeam) continue;
+        if (combat.protectedTarget(shooter.id, candidate.id, now)) continue;
         const cPos = ctx.components.get(candidate.id, "Transform");
         if (!cPos) continue;
         const dist = distance3(targetPos, cPos);
@@ -2632,14 +2645,15 @@ export async function setup(ctx) {
     tickCannonballs(now, dt);
 
     // 1. Check armed landmines (horizontal proximity + elevation tolerance + occupied enemy vehicles)
-    const activeVehicles = typeof vehicles?.snapshot === "function" ? vehicles.snapshot() : [];
+    const activeVehicles = plantedMines.some(m => !m.detonated && now >= m.armsAt)
+      ? (vehicles?.navigationSnapshot?.() ?? vehicles?.snapshot?.() ?? []) : [];
     for (const mine of plantedMines) {
       if (mine.detonated || now < mine.armsAt) continue;
       let triggered = false;
       for (const ent of entities.all()) {
         if (!ent?.alive || ent.id === mine.ownerId) continue;
         const entTeam = Number(teams.teamOf(ent.id)) || 0;
-        if (mine.team > 0 && entTeam === mine.team) continue;
+        if ((mine.team > 0 && entTeam === mine.team) || combat.protectedTarget(mine.ownerId,ent.id,now)) continue;
         const pos = ctx.components.get(ent.id, "Transform");
         if (!pos) continue;
         if (
@@ -2656,7 +2670,7 @@ export async function setup(ctx) {
           const driverId = veh?.driverId ?? veh?.occupants?.[0] ?? null;
           if (!driverId || driverId === mine.ownerId) continue;
           const driverTeam = Number(teams.teamOf(driverId)) || 0;
-          if (mine.team > 0 && driverTeam === mine.team) continue;
+          if ((mine.team > 0 && driverTeam === mine.team) || spareCar(mine.ownerId,now)(veh.id,driverId)) continue;
           if (
             distance2(mine, veh) <= LANDMINE_CONFIG.triggerRadius + 1.2
             && Math.abs(finite(veh.y) - mine.y) <= 2.8

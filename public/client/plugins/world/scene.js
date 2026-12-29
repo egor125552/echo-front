@@ -1,3 +1,4 @@
+import {graphicsBudget} from "./performance.js";
 import * as T from "../../vendor/three.js";
 import {models,clamp,car,canopy,drone,soldier,fallen,tau} from "./models.js";
 import {terrain} from "./terrain.js";
@@ -25,8 +26,9 @@ export function world(box,canvas,layout){
   sun.shadow.mapSize.set(1024,1024);sun.shadow.normalBias=.027;sun.shadow.bias=-.00038;
   renderer.shadowMap.enabled=!mobile&&!software;renderer.shadowMap.type=T.PCFShadowMap;
   scene.add(sun,sun.target,new T.HemisphereLight(0xceebff,0xd7bba2,1.93));
-  const kit=models(scene),batch=kit.batch(true);
-  let map,br,scale=software?.65:mobile?1:1.26,width=0,height=0,slow=0;
+  const budget=graphicsBudget(mobile,software);
+  const kit=models(scene,budget.light),batch=kit.batch(true);
+  let map,br,width=0,height=0;
   let previousHP,hitTo=0,smoothYaw,prevActor,prevView,airBlend=0;
   const users=new Map(),vehicles=new Map(),shots=new Map(),effects=[],labels=[];
   const visor=box.querySelector(".visor");
@@ -49,7 +51,7 @@ export function world(box,canvas,layout){
     if(!x||!y)return false;
     if(x===width&&y===height)return true;
     width=x;height=y;
-    const ratio=Math.min(devicePixelRatio,scale,Math.sqrt(1880000/(x*y)));
+    const ratio=Math.min(devicePixelRatio,budget.scale,Math.sqrt(budget.pixelLimit/(x*y)));
     renderer.setSize(Math.round(x*ratio),Math.round(y*ratio),false);
     camera.aspect=x/y;
     camera.fov=x<y?73:58;
@@ -168,11 +170,28 @@ export function world(box,canvas,layout){
       m.spin-=(v.forwardSpeed||0)*dt/.44;
       vehicles.set(v.id,m);
       for(const id of [v.driverId,...(v.passengerIds??[])])if(id)occupied.set(id,m);
-      batch.push(m.x,Math.max(0,m.y-.72),m.z,0,-m.angle);
-      car(batch,v,m.spin);batch.pop();
+
     }
     for(const id of vehicles.keys())if(!seen.has(id))vehicles.delete(id);
     return occupied;
+  }
+
+  const probe=V();
+  function visible(p,radius=2){
+    probe.set(p.x,p.y??0,p.z).applyMatrix4(camera.matrixWorldInverse);
+    const depth=-probe.z, margin=radius*3;
+    if(depth<-radius)return false;
+    return Math.abs(probe.x)*camera.projectionMatrix.elements[0]<depth+margin &&
+      Math.abs(probe.y)*camera.projectionMatrix.elements[5]<depth+margin;
+  }
+  function drawCars(s){
+    for(const v of s.vehicles??[]){
+      const m=vehicles.get(v.id);
+      if(!visible(m,5))continue;
+      batch.push(m.x,Math.max(0,m.y-.72),m.z,0,-m.angle);
+      car(batch,v,m.spin,camera.position.distanceTo(m)>(budget.light?46:96));
+      batch.pop();
+    }
   }
 
   function nameplate(e,index,ally){
@@ -187,7 +206,7 @@ export function world(box,canvas,layout){
       visor.append(label);labels.push(label);
     }
     const label=labels[index];
-    label.hidden=false;
+    if(label.hidden)label.hidden=false;
     label.style.transform="translate("+Math.round((p.x+1)*width*.5)+"px,"+Math.round((1-p.y)*height*.5)+"px) translate(-50%,-100%)";
     label.style.color=ally?"#9cffff":"#ffc494";
     text(label,(ally?"◆ ":"▴ ")+(e.bot?"":e.name));
@@ -209,7 +228,7 @@ export function world(box,canvas,layout){
         if(screen.z>1||screen.z<0||Math.abs(screen.x)>limit||Math.abs(screen.y)>limit)continue;
       }
       seen.add(e.id);
-      const ally=!!me.team&&me.team===e.team;
+      const ally=e.friendly || (!!me.team&&me.team===e.team);
       const form=forms.get(e.id);
       const style=form==="hero"||e.electroLukashenko?pulse:e.juggernaut?heavy:ally||self?blue:orange;
       const rag=rags.get(e.id);
@@ -229,14 +248,14 @@ export function world(box,canvas,layout){
       batch.pop();
       if(!self && e.alive && !e.downed && count<18)count=nameplate(e,count,ally);
     }
-    for(let i=count;i<labels.length;i++)labels[i].hidden=true;
+    for(let i=count;i<labels.length;i++)if(!labels[i].hidden)labels[i].hidden=true;
     for(const id of users.keys())if(!seen.has(id))users.delete(id);
     for(const [id,t] of shots)if(t<now-500)shots.delete(id);
   }
   function supplies(s,t){
     const {part,push,pop}=batch;
     for(const c of s.map?.crates??[]){
-      if(c.opened)continue;
+      if(c.opened||!visible(c,c.airdrop?7:2))continue;
       push(c.x,c.y,c.z);
       part("box",0x364b4b,0,.331,0,1.205,.66,.821);
       part("box",0xb08b52,0,.687,0,1.237,.144,.86);
@@ -246,6 +265,7 @@ export function world(box,canvas,layout){
       pop();
     }
     for(const d of s.mods?.supplies??[]){
+      if(!visible(d))continue;
       push(d.x,d.y,d.z,0,t*.84);
       part("box",0x304353,0,.22,0,.715,.37,.449);
       part("glow",0x5ffbea,0,.32,0,.734,.068,.466);
@@ -253,6 +273,7 @@ export function world(box,canvas,layout){
       pop();
     }
     for(const a of s.shops??[]){
+      if(!visible(a,3))continue;
       push(a.x,a.y,a.z);
       part("box",0x234752,0,.71,0,1.44,1.42,.74);
       part("glow",0x5beabc,0,1,0,1.26,.526,.758);
@@ -286,6 +307,7 @@ export function world(box,canvas,layout){
     for(const p of [...(s.cannonballs??[]),...(s.jets??[])])
       part("orb",0xff8e32,p.x,p.y,p.z,.426,.43,.423);
     for(const f of s.destruction?.fires??[]){
+      if(!visible(f,3))continue;
       for(let i=0;i<6;i++)part("glow",i%2?0xff7936:0xffcd46,f.x+Math.sin(i)*.45,f.y+.47,f.z+Math.cos(i)*.45,.38,1+.69*Math.sin(i+14*t),.36,.1,0,.1);
     }
   }
@@ -304,7 +326,8 @@ export function world(box,canvas,layout){
         batch.part("glow",0xffe188,origin.x,origin.y,origin.z,.036,.035,length,-Math.asin(dir.y),Math.atan2(dir.x,dir.z));
       }else{
         const r=.55+life*6;
-        for(let j=0;j<21;j++)batch.part("orb",j%3===0?0xffc752:life>.5?0x544e4b:0xfe7837,
+        if(!visible(p,9))continue;
+        for(let j=0;j<(budget.light?12:21);j++)batch.part("orb",j%3===0?0xffc752:life>.5?0x544e4b:0xfe7837,
           p.x+Math.sin(j*3.1)*r,(p.y||0)+life*(j%8)-life*life*2,p.z+Math.cos(j*2.74)*r,
           2-life,2.4-life,2-life);
       }
@@ -321,22 +344,24 @@ export function world(box,canvas,layout){
     text(ammo,(weapons[e.weapon]||"Оружие")+"  "+(e.ammo??0)+" / "+(e.reserve??0));
     text(caption,m.ended?"Матч завершён":!e.alive?"Выбыли":e.downed?"Нужна помощь":
       a?.airborne?(a.deployed?"Парашют":"Свободное падение")+" · "+Math.round(a.groundDistance??e.y)+" м":
-      s.shop?.nearbyShop?"Магазин":s.specialOps?.nearbyBunkerPrompt||s.mods?.nearby?.[0]?.name||"");
+      [s.landingShield>0?"Защита · "+s.landingShield+" с":"",
+        s.shop?.nearbyShop?"Магазин":s.specialOps?.nearbyBunkerPrompt||s.mods?.nearby?.[0]?.name].filter(Boolean).join(" · "));
   }
   function draw(s,id,view,now,dt,look){
     const actor=s.spectator?.active?s.spectator.targetId:id;
     const me=s.entities?.find(e=>e.id===actor);
-    if(!me||!resize())return;
-    if(!map){br=s.mode==="battle-royale";map=terrain(scene,kit,br,layout,software);}
-    if(slow<13)slow=dt>.054?slow+1:Math.max(0,slow-1);
-    if(slow===13 && scale>.8){
-      scale=.78;width=0;
-      renderer.shadowMap.enabled=false;
+    if(!me)return;
+    if(budget.update(now)){
+      width=0;
+      if(budget.light)renderer.shadowMap.enabled=false;
     }
+    if(!resize())return;
+    if(!map){br=s.mode==="battle-royale";map=terrain(scene,kit,br,layout,budget.light);}
     batch.clear();
     const cars=updateCars(s,dt);
     map.update(vec(me),s);
     const available=follow(me,cars.get(actor),view,dt,s.spectator?.active?null:look);
+    drawCars(s);
     actors(s,me,cars,available,now,dt);
     supplies(s,now/1000);particles(now);
     batch.finish();hud(s,me,now);
@@ -350,5 +375,5 @@ export function world(box,canvas,layout){
     });
     kit.dispose();sun.shadow.dispose();renderer.dispose();
   }
-  return {draw,event,receive,dispose,interval:()=>mobile||slow>=13?31:14};
+  return {draw,event,receive,dispose,interval:()=>budget.interval()};
 }

@@ -27,12 +27,14 @@ export async function setup(ctx) {
   }
 
   if (originalSnapshotFor) {
-    matchApi.snapshotFor = (playerId, now = Date.now()) => ({
-      ...originalSnapshotFor(playerId, now),
-      social: {
-        ...social.roomState(),
-        isHost: social.isHost(playerId),
-      },
-    });
+    matchApi.snapshotFor = (playerId, now = Date.now()) => {
+      const state = originalSnapshotFor(playerId, now);
+      return {
+        ...state,
+        entities: state.entities?.map(e => social.protectsFriendlyFire(playerId, e.id)
+          ? { ...e, friendly: true } : e),
+        social: { ...social.roomState(), isHost: social.isHost(playerId) },
+      };
+    };
   }
 }

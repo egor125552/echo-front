@@ -68,7 +68,8 @@ export async function setup(ctx) {
 
     for (const enemy of teams.enemiesOf(entityId)) {
       if (!enemy?.alive) continue;
-      if (!bot && social?.protectsFriendlyFire?.(entityId, enemy.id)) continue;
+      if (social?.protectsFriendlyFire?.(entityId, enemy.id)) continue;
+      if (ctx.services.has("landing-protection") && ctx.services.get("landing-protection").isProtected(enemy.id)) continue;
       const target = ctx.components.get(enemy.id, "Transform");
       if (!target) continue;
 

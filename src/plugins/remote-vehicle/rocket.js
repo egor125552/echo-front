@@ -29,6 +29,7 @@ export function createRockets(ctx, w) {
     const key = "jet-" + (++serial);
     flights.set(key,{ id:key, owner:id, start, end, point:start, launched:now, mode:state.bomb,
       duration:Math.max(300,Math.round(distance(start,end)*12)) });
+    ctx.events.emit("combat:attack",{entityId:id,now});
     state.charge -= COST;
     state.readyAt = now + COOLDOWN_MS;
     w.sound(id,"launch",start,145);

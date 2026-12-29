@@ -251,12 +251,12 @@ export async function setup(ctx) {
     return Number(Math.max(0, finite(pos.y) - 0.5).toFixed(2));
   }
 
-  function igniteAt(pos, group, now, major, intensityOverride = null) {
+  function igniteAt(pos, group, now, major, ownerId = null) {
     if (ended || group === "underground") return;
     const fireY = snapFireY(pos);
     const key = `${group}:${Math.round(finite(pos.x) / 4)}:${Math.round(fireY / 3)}:${Math.round(finite(pos.z) / 4)}`;
     const targetIntensity = clamp(
-      intensityOverride ?? (major ? 0.96 : 0.78),
+      major ? 0.96 : 0.78,
       0.35,
       1,
     );
@@ -273,7 +273,7 @@ export async function setup(ctx) {
       if (oldestKey) fires.delete(oldestKey);
     }
     fires.set(key, {
-      id: key,
+      id: key, ownerId,
       x: Number(finite(pos.x).toFixed(2)),
       y: fireY,
       z: Number(finite(pos.z).toFixed(2)),
@@ -285,7 +285,7 @@ export async function setup(ctx) {
 
   function ignite(part, now, major) {
     if (part.type === "building-window" || part.m === "glass") return;
-    igniteAt(part.pos, part.group, now, major);
+    igniteAt(part.pos, part.group, now, major, part.blastContext?.ownerId);
   }
 
   function queuePartBreak(part, now, delayMs, blastContext = null, { cascaded = false } = {}) {
@@ -444,7 +444,7 @@ export async function setup(ctx) {
         distance: near.distance, blastRadius, material: part.m, major,
         floorBand: part.floorBand, seed: part.seed,
       });
-      if (near.ignite && !ended) igniteAt(at, part.group, now, major);
+      if (near.ignite && !ended) igniteAt(at, part.group, now, major, payload.ownerId ?? payload.entityId);
       // A wave covering even the far corner can release the panel together.
       // At the edge of a wave, sample each brick instead of its parent's centre.
       const { center, extent } = part.shape;
@@ -482,7 +482,7 @@ export async function setup(ctx) {
       blastRadius,
       blastPower: 2.1 + clamp(finite(payload.chargeRatio, 0), 0, 1) * 0.6,
       major: false,
-      kind: "cannon-pierce",
+      kind: "cannon-pierce", ownerId:payload.ownerId,
       impulseDir,
     };
 
@@ -917,7 +917,8 @@ export async function setup(ctx) {
         if (!ent.alive) continue;
         const transform = ctx.components.get(ent.id, "Transform");
         if (!transform) continue;
-        if ([...fires.values()].some((fire) => distance3(fire, transform) < 2.5)) {
+        if ([...fires.values()].some(fire => distance3(fire, transform) < 2.5
+            && !combat.protectedTarget(fire.ownerId,ent.id,now))) {
           combat.damage(ent.id, 3, { weaponId: "environment-fire", now });
         }
       }

@@ -28,6 +28,11 @@ export async function setup(ctx) {
   const grid = ctx.services.get("spatial-grid");
   const entities = ctx.services.has?.("entities") ? ctx.services.get("entities") : null;
 
+  function protectedTarget(botId, enemy, now) {
+    return (!enemy.bot || enemy.humanSquad) && ctx.services.has("combat")
+      && ctx.services.get("combat").protectedTarget(botId, enemy.id, now);
+  }
+
   function areSquadmates(botId, otherId) {
     if (!botId || !otherId || botId === otherId) return false;
     const selfEntity = entities?.get?.(botId) ?? null;
@@ -55,7 +60,7 @@ export async function setup(ctx) {
     for (const entry of grid.query(transform, searchDistance, now)) {
       const enemy = entry.entity;
       if (enemy.id === botId || !enemy.alive) continue;
-      if (teams.teamOf(enemy.id) === ownTeam || areSquadmates(botId, enemy.id)) continue;
+      if (teams.teamOf(enemy.id) === ownTeam || areSquadmates(botId, enemy.id) || protectedTarget(botId, enemy, now)) continue;
       const vertical = Math.abs((entry.transform.y ?? 0) - (transform.y ?? 0));
       if (vertical > BOT_VISIBLE_VERTICAL_REACH) continue;
       const distance = Math.hypot(entry.transform.x - transform.x, entry.transform.z - transform.z);
@@ -79,7 +84,7 @@ export async function setup(ctx) {
     for (const entry of grid.query(transform, maxDistance, now)) {
       const enemy = entry.entity;
       if (enemy.id === botId || !enemy.alive || teams.teamOf(enemy.id) === ownTeam) continue;
-      if (areSquadmates(botId, enemy.id)) continue;
+      if (areSquadmates(botId, enemy.id) || protectedTarget(botId, enemy, now)) continue;
       const vertical = Math.abs((entry.transform.y ?? 0) - (transform.y ?? 0));
       if (vertical > BOT_VISIBLE_VERTICAL_REACH) continue;
       const distance = Math.hypot(entry.transform.x - transform.x, entry.transform.z - transform.z);

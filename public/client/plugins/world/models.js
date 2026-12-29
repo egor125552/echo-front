@@ -7,17 +7,17 @@ export function seed(i){return ()=>((i=Math.imul(i,1664525)+1013904223>>>0)/4294
 
 // Each mesh family uses one draw call, including articulated characters.
 // Child frames reuse a small pool of matrices on every traversal.
-export function models(scene){
+export function models(scene,lightweight=false){
   const solid=new T.MeshLambertMaterial({flatShading:true});
   materialDetail(solid,seed(665));
   const light=new T.MeshBasicMaterial();
   const glass=new T.MeshBasicMaterial({transparent:true,opacity:.27,depthWrite:false});
   const shade=new T.MeshBasicMaterial({transparent:true,opacity:.28,depthWrite:false});
-  const cube=new T.BoxGeometry(),round=new T.IcosahedronGeometry(.53,1);
+  const cube=new T.BoxGeometry(),round=new T.IcosahedronGeometry(.53,lightweight?0:1);
   const shapes={
     box:[cube,solid],glow:[cube,light],glass:[cube,glass],orb:[round,solid],
-    peak:[new T.ConeGeometry(.5,1,7),solid],
-    tube:[new T.CylinderGeometry(.5,.5,1,10),solid],
+    peak:[new T.ConeGeometry(.5,1,lightweight?5:7),solid],
+    tube:[new T.CylinderGeometry(.5,.5,1,lightweight?7:10),solid],
     drum:[new T.CylinderGeometry(.43,.5,1,8),solid],
     blob:[new T.CircleGeometry(.5,12).rotateX(-Math.PI/2),shade]
   };
@@ -53,7 +53,7 @@ export function models(scene){
           scene.remove(mesh);
           mesh.dispose();
         }
-        next.frustumCulled=false;
+        next.frustumCulled=!dynamic;
         next.receiveShadow=material===solid;
         next.castShadow=material===solid && (dynamic || shape!=="peak");
         mesh=groups[shape]=next;
@@ -67,6 +67,7 @@ export function models(scene){
       for(const m of Object.values(groups)){
         m.visible=m.count>0;
         if(!m.visible)continue;
+        if(!dynamic)m.computeBoundingSphere();
         for(const a of [m.instanceMatrix,m.instanceColor]){
           a.clearUpdateRanges();
           a.addUpdateRange(0,m.count*a.itemSize);
@@ -222,13 +223,14 @@ export function fallen(b,rag,color){
   }
 }
 
-export function car(b,v,spin){
+export function car(b,v,spin,distant=false){
   const {part}=b;
   const truck=v.kind==="offroad", paint=truck?0xe6893b:0x399791;
   part("box",black,0,.48,0,1.87,.36,4.24);
   part("box",paint,0,.834,0,1.994,.47,4.19);
   part("box",0x263e50,0,1.285,.195,1.77,.625,truck?2.45:2.17);
   part("box",paint,0,1.64,.211,1.85,.13,2.38);
+  if(distant)return;
   for(const s of [-1,1]){
     part("box",black,s*.879,1.31,.13,.076,.59,.109);
     part("box",black,s*.99,1.215,-.85,.229,.124,.197);

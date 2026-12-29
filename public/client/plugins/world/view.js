@@ -6,6 +6,10 @@ export function setup(ctx){
   if(!box || !toggle) return;
   const camera=box.querySelector("#world-camera"), expand=box.querySelector("#world-expand");
   const status=document.querySelector("#world-status"), root=document.documentElement;
+  let visible=true;
+  if(typeof IntersectionObserver!=="undefined"){
+    new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;}).observe(box);
+  }
   let scene, snapshot, layout, epoch=0, loading=false, frame=0, last=0, angle=0, joined=false;
   const key="echo-front.graphics";
   try{ toggle.checked=localStorage.getItem(key)!=="off"; }catch{}
@@ -34,7 +38,7 @@ export function setup(ctx){
   function draw(now){
     frame=0;
     if(!scene || !joined || !toggle.checked) return;
-    if(!document.hidden && snapshot && !document.querySelector("#accessible-game-menu:not([hidden])") &&
+    if(visible && !document.hidden && snapshot && !document.querySelector("#accessible-game-menu:not([hidden])") &&
         now-last>=scene.interval()){
       try {
         const view=ctx.services.has("visual-touch")?ctx.services.get("visual-touch").view():null;
