@@ -115,7 +115,10 @@ export async function setup(ctx) {
     const target=travel.following.get(id)?.target;
     const players=entities.all().filter(p=>p.id!==id && !p.bot && p.kind==="human" && valid(p.id))
       .map(p=>({id:p.id,name:p.name,air:Boolean(flight(p.id)?.airborne)}));
-    return {...base,mods:{players,catalog:catalog(id),following:target ? (entity(target)?.name || "Игрок") : null,
+    const origin=pos(id);
+    const supplies=origin ? [...drops.values()].filter(d=>distance(origin,d)<65)
+      .map(({id,x,y,z})=>({id,x,y,z})) : [];
+    return {...base,mods:{players,supplies,catalog:catalog(id),following:target ? (entity(target)?.name || "Игрок") : null,
       nearby:nearby(id).map(d=>({id:d.id,name:d.item.name}))}};
   };
   const connect=match.connectHuman.bind(match);

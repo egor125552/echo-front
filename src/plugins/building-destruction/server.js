@@ -236,7 +236,8 @@ export async function setup(ctx) {
       material: part.m,
       element: part.type,
       state,
-      ...(part.grid && state !== "broken" ? { missing: part.grid.lostUnits, units: part.shape.count } : {}),
+      ...(part.grid && state !== "broken" ? { missing: part.grid.lostUnits, units: part.shape.count,
+        spans: part.fragments.map(r=>[r.x,r.y+r.height/2,r.z,r.hx,r.height/2,r.hz]) } : {}),
       x: Number(part.pos.x.toFixed(2)),
       y: Number(part.pos.y.toFixed(2)),
       z: Number(part.pos.z.toFixed(2)),
@@ -1063,6 +1064,7 @@ export async function setup(ctx) {
     snapshot.destruction = {
       revision,
       parts: [...changed.values()],
+      openDoors: (map.doors ?? []).filter(d=>d.open).map(d=>d.id),
       buildings,
       fires: localFires.map((fire) => ({
         ...fire,
@@ -1121,6 +1123,13 @@ export async function setup(ctx) {
       }
       return count;
     },
+    // Send original geometry once on join. Damage uses the same IDs and
+    // surviving boxes as the movement and projectile collision systems.
+    layout: () => Array.from(parts.values(), p => {
+      const c=p.shape.center, h=p.shape.extent;
+      return [p.id,p.group,p.type.slice(9),p.m,c.x,c.y,c.z,h.x,h.y,h.z,
+        p.door?.id ?? p.spec.risesToward ?? null];
+    }),
     buildingStates: buildingStatesList,
     stageOf: (group) => evaluateBuildingStage(partsByGroup.get(String(group)) ?? []).stage,
     summary: () => ({

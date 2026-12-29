@@ -8,11 +8,12 @@
   <meta property="og:title" content="Echo Front">
   <meta property="og:description" content="Сетевой пространственный аудиошутер с командным боем, королевской битвой и поддержкой скринридеров (NVDA, VoiceOver, TalkBack).">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/client/plugins/world/view.css">
 </head>
 <body>
   <main>
     <header class="main-menu" aria-labelledby="page-title">
-      <p class="eyebrow">Сетевой аудиошутер</p>
+      <p class="eyebrow">Сетевой шутер · 3D и пространственный звук</p>
       <h1 id="page-title">Echo Front</h1>
       <p class="menu-description">Пространственный звук лучше всего работает в наушниках, а для игры без наушников в королевской битве помогает кнопка «Автоведение».</p>
       <p id="first-run-recommendation" class="first-run-recommendation" role="status" aria-live="polite" aria-atomic="true" hidden></p>
@@ -23,10 +24,24 @@
         <button id="play-button" type="button">Командный бой</button>
         <button id="battle-royale-button" type="button">Королевская битва</button>
       </div>
+      <label class="setting-row" for="show-world"><span>Показывать мир в 3D</span><input type="checkbox" id="show-world" checked></label>
+      <p id="world-status" role="status" hidden></p>
       <button id="quick-speech-test" type="button" class="secondary-action">Проверить звук и голос</button>
     </header>
 
     <section id="game-panel" class="game-panel" aria-labelledby="game-title" hidden>
+      <div id="world-view" hidden>
+        <canvas aria-hidden="true"></canvas>
+        <div class="visor" aria-hidden="true">
+          <div class="world-location"></div><div class="world-score"></div>
+          <div class="world-health"></div><div class="world-ammo"></div>
+          <div class="world-caption"></div>
+        </div>
+        <div class="world-tools">
+          <button type="button" id="world-camera">Камера от третьего лица</button>
+          <button type="button" id="world-expand" aria-pressed="false">На весь экран</button>
+        </div>
+      </div>
       <div class="match-heading">
         <h2 id="game-title">Матч</h2>
         <p id="connection-status" class="connection-status" role="status">Подготовка</p>
@@ -172,6 +187,8 @@
     <details id="help-panel">
       <summary>Справка по управлению</summary>
       <div class="help-content">
+        <h2>Мир в 3D</h2>
+        <p>Перед боем можно отключить графику и играть по звуку. Кнопка камеры или F6 меняет вид со спины на вид сверху и спереди. Смена ракурса не поворачивает бойца и не меняет направления звуков. Бирюзовый ромб указывает на союзника, оранжевый треугольник на противника.</p>
         <h2>Основное управление</h2>
         <p>Стрелки двигают персонажа. Shift — бег. X — огонь. R — ручная перезарядка, пустой магазин перезаряжается автоматически. B — поставить доступные бронепластины одним нажатием, можно двигаться. E — взаимодействие. Удерживайте Z и нажимайте стрелки влево или вправо для смены оружия.</p>
 

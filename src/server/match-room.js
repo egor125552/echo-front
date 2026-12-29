@@ -751,6 +751,8 @@ export class MatchRoom extends DurableObject {
         mode,
         tutorial, mods,
         resumed: Boolean(joined.resumed),
+        layout: this.game.host.services.has("building-destruction")
+          ? this.game.host.services.get("building-destruction").layout() : undefined,
         snapshot: initialSnapshot,
       }));
 

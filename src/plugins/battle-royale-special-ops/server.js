@@ -3129,6 +3129,12 @@ export async function setup(ctx) {
     const nearExit = Boolean(selfPos && distance3(selfPos, BUNKER_ENTRANCE) <= 3.5);
     const nearVault = Boolean(selfPos && distance3(selfPos, BUNKER_VAULT) <= 3.8);
 
+    if (electroJumpStates.size) {
+      snap.entities = snap.entities.map(e => {
+        const jump = electroJumpStates.get(e.id);
+        return jump ? {...e, jumpPhase:jump.phase} : e;
+      });
+    }
     snap.cannonballs = activeCannonballs.map((ball) => ({
       id: ball.id,
       ownerId: ball.ownerId,
@@ -3177,6 +3183,7 @@ export async function setup(ctx) {
         : (nearExit
           ? "Выход из бункера наверх (нажми E)"
           : (nearVault && !vaultLooted ? "Хранилище «Электрический Лукашенко» (нажми E)" : null)),
+      bunkerPoints: [HATCH_TOP, BUNKER_ENTRANCE, BUNKER_VAULT],
       bunkerPuzzle: puzzle && !puzzle.solved ? {
         stage: puzzle.currentStage + 1,
         totalStages: puzzle.stages.length,

@@ -427,7 +427,7 @@ html[data-touch-mode="gestures"][data-game-active="true"] #game-panel {
   overflow: hidden;
   touch-action: none;
 }
-html[data-touch-mode="gestures"][data-game-active="true"] #game-panel > :not(#gesture-stage):not(#gesture-toolbar) {
+html[data-touch-mode="gestures"][data-game-active="true"] #game-panel > :not(#gesture-stage):not(#gesture-toolbar):not(#world-view) {
   display: none !important;
 }
 html[data-touch-mode="gestures"][data-game-active="true"] #gesture-stage {

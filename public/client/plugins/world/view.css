@@ -1,0 +1,54 @@
+
+#world-view {
+  position:relative; isolation:isolate; overflow:hidden; background:#1b303a;
+  height:min(76dvh,62vw); min-height:300px; border-radius:14px; margin-bottom:18px;
+  color:#fff; font:700 14px/1.2 system-ui,sans-serif; scroll-margin-top:12px;
+}
+#world-view[hidden]{display:none!important}
+#world-view canvas,.visor {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.visor {box-shadow:inset 0 0 70px #11232d44;transition:box-shadow .24s}
+.visor.hit {box-shadow:inset 0 0 68px #dc342bd9}
+.visor>div,.world-tools button {
+  position:absolute; margin:0; padding:9px 14px; border-radius:7px; color:white;
+  background:rgba(12,27,36,.87); font-variant-numeric:tabular-nums; letter-spacing:.03em;
+}
+.visor>div:empty{display:none}
+.world-location {left:16px;top:16px;max-width:36%;border-left:4px solid #61e7da}
+.world-score {left:50%;transform:translateX(-50%);top:16px;white-space:nowrap;font-size:17px}
+.world-health {left:16px;bottom:16px;border-bottom:4px solid #72dfba}
+.world-ammo {right:16px;bottom:16px;border-bottom:4px solid #ffbc65}
+.world-caption {left:50%;bottom:16%;transform:translateX(-50%);text-align:center}
+.world-tools {position:absolute;right:16px;top:16px;display:flex;gap:6px;flex-direction:column;align-items:end}
+.world-tools button {position:static;font-size:12px;width:auto;min-height:38px;border:1px solid #def3f75c}
+.world-tools button:hover {background:#143f52}
+#show-world{accent-color:#69d5c6}
+#world-view.expanded {position:fixed;inset:0;z-index:29;height:100dvh;border-radius:0;margin:0}
+html:has(#world-view.expanded){overflow:hidden}
+@media (min-width:1024px) {
+  main:has(#world-view:not([hidden])) {width:min(96vw,1500px)}
+  main:has(#world-view:not([hidden])) > :not(.game-panel):not(.sr-only){max-width:960px;margin-inline:auto}
+}
+@media (max-width:760px),(max-height:480px) {
+  #world-view{min-height:0;height:clamp(185px,42dvh,64vw);font-size:11px}
+  .visor>div{padding:6px 8px;max-width:46%}
+  .world-location{left:6px;top:6px;max-width:45%!important}
+  .world-score{left:6px;top:52px;font-size:12px;transform:none}
+  .world-tools{top:6px;right:6px;gap:3px}
+  .world-tools button{font-size:11px;min-height:34px;padding:3px 7px}
+  .world-health{left:6px;bottom:6px;font-size:10px}
+  .world-ammo{right:6px;bottom:6px;font-size:10px}
+  .world-caption{bottom:18%;font-size:10px;padding:4px 7px!important;max-width:85%!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media (hover:none),(pointer:coarse) {
+  #world-view:not(.expanded){position:sticky;top:0;z-index:2}
+  #world-expand{display:none}
+  #world-view:not([hidden]) ~ .touch-controls button{scroll-margin-top:44dvh}
+}
+html[data-touch-mode="gestures"][data-game-active="true"] #game-panel>#world-view:not([hidden]){
+  display:block!important;position:absolute;inset:0;height:100%;border-radius:0;z-index:-1;pointer-events:none
+}
+html[data-touch-mode="gestures"] #world-view .world-tools {display:none}
+html[data-touch-mode="gestures"] .world-score{top:auto;bottom:18%}
+html[data-touch-mode="gestures"] .world-location{display:none}
+
+.world-name{position:absolute;top:0;left:0;white-space:nowrap;max-width:16ch;overflow:hidden;text-overflow:ellipsis;font:bold 13px system-ui;text-shadow:0 1px 3px #081628,0 1px 6px black}
